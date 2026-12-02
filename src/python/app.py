@@ -1,15 +1,13 @@
 import sys
 import os
 import json
-from urllib.parse import quote_plus
 import pandas as pd
 from dotenv import load_dotenv
 
-# Fix for ModuleNotFoundError: Add the root 'taxpredict' folder to Python's path
+# Add the root 'taxpredict' folder to Python's path
 current_dir = os.path.dirname(os.path.abspath(__file__))
-root_dir = os.path.abspath(os.path.join(current_dir, '../../'))
-if root_dir not in sys.path:
-    sys.path.insert(0, root_dir)
+root_dir = os.path.abspath(os.path.join(current_dir, "../../"))
+sys.path.insert(0, root_dir)
 
 # Load the .env file from the root folder
 load_dotenv(os.path.join(root_dir, ".env"))
@@ -17,6 +15,7 @@ load_dotenv(os.path.join(root_dir, ".env"))
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
 from sqlalchemy.engine import URL, make_url
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -29,66 +28,36 @@ CORS(app)
 
 
 # ------------------------------------------------------------------
-# DATABASE CONNECTION (VERCEL + LOCAL COMPATIBLE, PSYCOPG2 & V3 SAFE)
+# DATABASE CONNECTION
 # ------------------------------------------------------------------
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
-def _get_driver_scheme():
-    try:
-        import psycopg2  # noqa: F401
-        return "postgresql+psycopg2"
-    except ImportError:
-        return "postgresql+psycopg"
-
-
 def build_database_url():
-    scheme = _get_driver_scheme()
-    url = os.environ.get("DATABASE_URL")
-    if url:
-        url = url.strip().strip('"').strip("'")
-        if "://" in url:
-            _, rest = url.split("://", 1)
-        else:
-            rest = url
-
-        # Safely encode special characters (like '?') inside the password
-        if "@" in rest:
-            userinfo, hostinfo = rest.rsplit("@", 1)
-            if ":" in userinfo:
-                user, raw_pw = userinfo.split(":", 1)
-                if "?" in raw_pw or "#" in raw_pw or "@" in raw_pw:
-                    raw_pw = quote_plus(raw_pw)
-                userinfo = f"{user}:{raw_pw}"
-            rest = f"{userinfo}@{hostinfo}"
-
-        return f"{scheme}://{rest}"
-
     password = os.environ.get("DB_PASSWORD")
     if password:
         return URL.create(
-            scheme,
+            "postgresql+psycopg2",
             username=os.environ.get("DB_USER", "postgres"),
             password=password,
             host=os.environ.get("DB_HOST", "db.atfxhnibxmjtcdlfxqux.supabase.co"),
             port=int(os.environ.get("DB_PORT", 5432)),
             database=os.environ.get("DB_NAME", "postgres"),
         )
+    url = os.environ.get("DATABASE_URL")
+    if url:
+        return url
     raise RuntimeError(
-        "DATABASE_URL or DB_PASSWORD is missing. Add DATABASE_URL in Vercel Environment Variables or .env."
+        "DB_PASSWORD is missing. Create a file named .env in your taxpredict folder and add the line "
+        "DB_PASSWORD=your-database-password"
     )
 
 
 DATABASE_URL = make_url(build_database_url())
-
 engine = create_engine(
     DATABASE_URL,
     echo=os.environ.get("SQL_ECHO") == "1",
-    pool_size=2,
-    max_overflow=1,
-    pool_timeout=30,
-    pool_recycle=60,
-    pool_pre_ping=True,
+    poolclass=NullPool,
     connect_args={
         "sslmode": "prefer" if DATABASE_URL.host in LOCAL_HOSTS else "require",
         "connect_timeout": 10,
@@ -97,100 +66,43 @@ engine = create_engine(
 print(f"Database: {DATABASE_URL.host}:{DATABASE_URL.port}/{DATABASE_URL.database} as {DATABASE_URL.username}")
 
 
-# ------------------------------------------------------------------
-# ROLE & PERMISSION DEFAULTS + AUTO-SEEDING
-# ------------------------------------------------------------------
-DEFAULT_ROLE_PERMISSIONS = {
-    "admin": ["analytics", "districts", "ingestion", "heatmap", "reports", "about", "accounts"],
-    "officer": ["analytics", "districts", "ingestion", "heatmap", "reports", "about"],
-    "guest": ["analytics", "districts", "heatmap", "about"],
-}
-
-
-def normalize_role(role_str):
-    if not role_str:
-        return "guest"
-    r = str(role_str).strip().lower()
-    if r in ("admin", "administrator"):
-        return "admin"
-    if r in ("officer", "bplo_officer", "bplo officer", "lgu officer", "lgu_officer", "bplo"):
-        return "officer"
-    return "guest"
-
-
-def normalize_business_status_value(val):
-    """Maps legacy FULL/PARTIAL/DELINQUENT and raw Status strings to RENEW or NEW."""
-    if val is None or pd.isna(val):
-        return "RENEW"
-    s = str(val).strip().upper()
-    if "RENEW" in s or s in ("FULL", "PARTIAL"):
-        return "RENEW"
-    if "NEW" in s or s == "DELINQUENT":
-        return "NEW"
-    return "RENEW"
-
-
-def _get_user_permissions(conn, user_id, role):
-    rows = conn.execute(
-        text("SELECT page_name FROM user_permissions WHERE user_id = :uid ORDER BY id"),
-        {"uid": user_id}
-    ).scalars().all()
-    if rows:
-        return list(rows)
-    return DEFAULT_ROLE_PERMISSIONS.get(normalize_role(role), DEFAULT_ROLE_PERMISSIONS["guest"])
-
-
-def _set_user_permissions(conn, user_id, page_names):
-    conn.execute(text("DELETE FROM user_permissions WHERE user_id = :uid"), {"uid": user_id})
-    clean_pages = sorted(set(str(p).strip() for p in (page_names or []) if str(p).strip()))
-    for page in clean_pages:
-        conn.execute(
-            text("INSERT INTO user_permissions (user_id, page_name) VALUES (:uid, :page)"),
-            {"uid": user_id, "page": page}
-        )
-    return clean_pages
-
-
-def seed_default_accounts():
-    """Seeds default Admin and BPLO Officer accounts if the users table is empty."""
-    try:
-        with engine.begin() as conn:
-            count = conn.execute(text("SELECT COUNT(*) FROM users")).scalar()
-            if count == 0:
-                print(">>> Seeding default Admin & BPLO Officer accounts...")
-                admin_id = conn.execute(text("""
-                    INSERT INTO users (
-                        role, full_name, email, password_hash, address,
-                        postal_code, barangay, employee_id, position
-                    ) VALUES (
-                        'admin', 'System Administrator', 'admin@cabuyao.gov.ph', :pw,
-                        'Cabuyao City Hall', '4025', 'Poblacion Uno', 'ADM-2026-001', 'IT / System Admin'
-                    ) RETURNING user_id
-                """), {"pw": generate_password_hash("Admin@123")}).scalar()
-                _set_user_permissions(conn, admin_id, DEFAULT_ROLE_PERMISSIONS["admin"])
-
-                officer_id = conn.execute(text("""
-                    INSERT INTO users (
-                        role, full_name, email, password_hash, address,
-                        postal_code, barangay, employee_id, position
-                    ) VALUES (
-                        'officer', 'Juan Dela Cruz', 'officer@cabuyao.gov.ph', :pw,
-                        'Cabuyao City Hall', '4025', 'Sala', 'BPLO-2024-001', 'BPLO Assessment Officer'
-                    ) RETURNING user_id
-                """), {"pw": generate_password_hash("Officer@123")}).scalar()
-                _set_user_permissions(conn, officer_id, DEFAULT_ROLE_PERMISSIONS["officer"])
-                print(">>> Seed complete! Admin: ADM-2026-001 (Admin@123) | Officer: BPLO-2024-001 (Officer@123)")
-    except Exception as e:
-        print(f">>> Warning: Could not auto-seed users table: {e}")
-
-
-seed_default_accounts()
-
-
 REQUIRED_FIELDS = [
     "business_id", "business_size", "business_category", "barangay",
     "year", "quarter", "official_tax_due", "tax_paid", "compliance_status",
 ]
+
+VALID_ACCOUNT_ROLES = ("head_of_office", "personnel")
+
+
+def _get_table_columns(conn, table_name):
+    result = conn.execute(
+        text("""
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = :table_name
+        """),
+        {"table_name": table_name},
+    )
+    return {row[0] for row in result}
+
+
+def _get_user_allowed_pages(conn, user_id):
+    perm_cols = _get_table_columns(conn, "user_permissions")
+    if not perm_cols or "user_id" not in perm_cols:
+        return []
+
+    page_col = next(
+        (c for c in ("page", "page_name", "module", "permission", "allowed_page") if c in perm_cols),
+        None,
+    )
+    if not page_col:
+        return []
+
+    rows = conn.execute(
+        text(f"SELECT {page_col} FROM user_permissions WHERE user_id = :user_id"),
+        {"user_id": user_id},
+    ).fetchall()
+    return [row[0] for row in rows if row[0]]
 
 
 @app.route("/api/health", methods=["GET"])
@@ -226,307 +138,203 @@ def _error(e, status=500):
 
 
 # ------------------------------------------------------------------
-# AUTHENTICATION & ACCOUNT MANAGEMENT ENDPOINTS
+# AUTHENTICATION & PERSONNEL MANAGEMENT (Head of Office / Personnel)
+# Note: Viewers do not have database accounts and access read-only directly.
 # ------------------------------------------------------------------
 @app.route("/api/login", methods=["POST"])
 def login():
     try:
         data = request.get_json(silent=True) or {}
-        identifier = (data.get("identifier") or data.get("username") or data.get("email") or data.get("employee_id") or "").strip()
+        identifier = (data.get("username") or data.get("email") or "").strip()
         password = data.get("password") or ""
-        requested_role = normalize_role(data.get("role")) if data.get("role") else None
-
-        # Allow 1-click Guest access or registered Guest login
-        if requested_role == "guest" and not identifier:
-            return jsonify({
-                "status": "success",
-                "user": {
-                    "user_id": 0,
-                    "role": "guest",
-                    "full_name": "Guest Evaluator",
-                    "email": "guest@taxpredict.local",
-                    "employee_id": "GUEST",
-                    "position": "Public / Guest Viewer",
-                    "barangay": "All",
-                    "permissions": DEFAULT_ROLE_PERMISSIONS["guest"],
-                }
-            }), 200
+        expected_role = (data.get("role") or "").strip().lower()
 
         if not identifier or not password:
-            return jsonify({"status": "error", "message": "Please enter your Employee ID / Email and password."}), 400
+            return jsonify({"status": "error", "message": "Username/email and password are required."}), 400
 
         with engine.begin() as conn:
-            user = conn.execute(text("""
-                SELECT user_id, role, full_name, email, password_hash,
-                       address, postal_code, barangay, employee_id, position
-                FROM users
-                WHERE LOWER(email) = LOWER(:ident)
-                   OR LOWER(employee_id) = LOWER(:ident)
-                LIMIT 1
-            """), {"ident": identifier}).mappings().first()
+            user_cols = _get_table_columns(conn, "users")
+            select_cols = ["id", "username", "password_hash", "role"]
+            if "full_name" in user_cols:
+                select_cols.append("full_name")
+            if "email" in user_cols:
+                select_cols.append("email")
 
-            if not user or not check_password_hash(user["password_hash"], password):
-                return jsonify({"status": "error", "message": "Invalid Employee ID/Email or password."}), 401
+            where_clause = "LOWER(username) = LOWER(:identifier)"
+            if "email" in user_cols:
+                where_clause = "(LOWER(username) = LOWER(:identifier) OR LOWER(email) = LOWER(:identifier))"
 
-            actual_role = normalize_role(user["role"])
+            user_row = conn.execute(
+                text(f"SELECT {', '.join(select_cols)} FROM users WHERE {where_clause} LIMIT 1"),
+                {"identifier": identifier},
+            ).mappings().first()
 
-            if requested_role and requested_role != actual_role:
-                role_labels = {"admin": "Admin", "officer": "LGU / BPLO Officer", "guest": "Guest"}
+            if not user_row:
+                return jsonify({"status": "error", "message": "Invalid credentials."}), 401
+
+            stored_hash = user_row["password_hash"] or ""
+            is_hashed = stored_hash.startswith(("pbkdf2:", "scrypt:", "$2"))
+            password_valid = (
+                check_password_hash(stored_hash, password)
+                if is_hashed
+                else (stored_hash == password)
+            )
+
+            if not password_valid:
+                return jsonify({"status": "error", "message": "Invalid credentials."}), 401
+
+            role = (user_row["role"] or "").strip().lower()
+            if role not in VALID_ACCOUNT_ROLES:
                 return jsonify({
                     "status": "error",
-                    "message": f"This account belongs to the '{role_labels.get(actual_role, actual_role)}' portal. Please switch tabs."
+                    "message": "This account role is no longer active. Viewers can enter directly without an account.",
                 }), 403
 
-            permissions = _get_user_permissions(conn, user["user_id"], actual_role)
+            if expected_role in VALID_ACCOUNT_ROLES and role != expected_role:
+                role_label = "Head of Office" if role == "head_of_office" else "Personnel"
+                return jsonify({
+                    "status": "error",
+                    "message": f"Account belongs to {role_label}. Please switch to the {role_label} tab.",
+                }), 403
+
+            allowed_pages = _get_user_allowed_pages(conn, user_row["id"])
+
+        display_name = (
+            user_row.get("full_name")
+            or user_row.get("username")
+            or ("Head of Office" if role == "head_of_office" else "BPLO Personnel")
+        )
 
         return jsonify({
             "status": "success",
-            "role": actual_role,
-            "user": {
-                "user_id": user["user_id"],
-                "role": actual_role,
-                "full_name": user["full_name"],
-                "email": user["email"],
-                "employee_id": user["employee_id"],
-                "position": user["position"],
-                "barangay": user["barangay"],
-                "address": user["address"],
-                "postal_code": user["postal_code"],
-                "permissions": permissions,
-            }
+            "id": user_row["id"],
+            "role": role,
+            "user": user_row["username"],
+            "full_name": display_name,
+            "email": user_row.get("email", ""),
+            "allowed_pages": allowed_pages,
         }), 200
     except Exception as e:
         app.logger.exception("Login failed")
-        return _error(e)
-
-
-@app.route("/api/register", methods=["POST"])
-def register():
-    """Allows self-registration (for Guests/Officers) or account creation."""
-    try:
-        data = request.get_json(silent=True) or {}
-        role = normalize_role(data.get("role", "guest"))
-        full_name = (data.get("full_name") or "").strip()
-        email = (data.get("email") or "").strip().lower()
-        password = data.get("password") or ""
-        employee_id = (data.get("employee_id") or "").strip() or None
-        position = (data.get("position") or ("BPLO Officer" if role == "officer" else "Guest Evaluator")).strip()
-        barangay = (data.get("barangay") or "").strip()
-        address = (data.get("address") or "").strip()
-        postal_code = (data.get("postal_code") or "4025").strip()
-
-        if not full_name or not email or not password:
-            return jsonify({"status": "error", "message": "Full name, email, and password are required."}), 400
-
-        if len(password) < 6:
-            return jsonify({"status": "error", "message": "Password must be at least 6 characters."}), 400
-
-        with engine.begin() as conn:
-            existing = conn.execute(text("""
-                SELECT user_id FROM users
-                WHERE LOWER(email) = LOWER(:email)
-                   OR (:emp_id IS NOT NULL AND LOWER(employee_id) = LOWER(:emp_id))
-            """), {"email": email, "emp_id": employee_id}).first()
-
-            if existing:
-                return jsonify({"status": "error", "message": "An account with this Email or Employee ID already exists."}), 409
-
-            new_user_id = conn.execute(text("""
-                INSERT INTO users (
-                    role, full_name, email, password_hash, address,
-                    postal_code, barangay, employee_id, position
-                ) VALUES (
-                    :role, :full_name, :email, :password_hash, :address,
-                    :postal_code, :barangay, :employee_id, :position
-                ) RETURNING user_id
-            """), {
-                "role": role,
-                "full_name": full_name,
-                "email": email,
-                "password_hash": generate_password_hash(password),
-                "address": address,
-                "postal_code": postal_code,
-                "barangay": barangay,
-                "employee_id": employee_id,
-                "position": position,
-            }).scalar()
-
-            requested_perms = data.get("permissions") or DEFAULT_ROLE_PERMISSIONS.get(role, DEFAULT_ROLE_PERMISSIONS["guest"])
-            saved_perms = _set_user_permissions(conn, new_user_id, requested_perms)
-
-        return jsonify({
-            "status": "success",
-            "message": "Account created successfully.",
-            "user": {
-                "user_id": new_user_id,
-                "role": role,
-                "full_name": full_name,
-                "email": email,
-                "employee_id": employee_id,
-                "position": position,
-                "barangay": barangay,
-                "address": address,
-                "postal_code": postal_code,
-                "permissions": saved_perms,
-            }
-        }), 201
-    except Exception as e:
-        return _error(e)
+        return jsonify({"status": "error", "message": str(getattr(e, "orig", e)).strip()}), 500
 
 
 @app.route("/api/users", methods=["GET"])
 def list_users():
-    """Returns all users and their page permissions for the Admin Account Management panel."""
     try:
         with engine.begin() as conn:
-            users_res = conn.execute(text("""
-                SELECT user_id, role, full_name, email, address,
-                       postal_code, barangay, employee_id, position
-                FROM users
-                ORDER BY user_id ASC
-            """)).mappings().all()
+            user_cols = _get_table_columns(conn, "users")
+            select_cols = ["id", "username", "role"]
+            if "full_name" in user_cols:
+                select_cols.append("full_name")
+            if "email" in user_cols:
+                select_cols.append("email")
 
-            perms_res = conn.execute(text("SELECT user_id, page_name FROM user_permissions ORDER BY id")).mappings().all()
+            rows = conn.execute(
+                text(f"SELECT {', '.join(select_cols)} FROM users WHERE role IN ('head_of_office', 'personnel') ORDER BY id DESC")
+            ).mappings().all()
 
-        perms_by_user = {}
-        for p in perms_res:
-            perms_by_user.setdefault(p["user_id"], []).append(p["page_name"])
+            users = []
+            for r in rows:
+                item = dict(r)
+                item["allowed_pages"] = _get_user_allowed_pages(conn, r["id"])
+                users.append(item)
 
-        users_list = []
-        for u in users_res:
-            u_dict = dict(u)
-            norm_role = normalize_role(u_dict.get("role"))
-            u_dict["role"] = norm_role
-            u_dict["permissions"] = perms_by_user.get(
-                u_dict["user_id"],
-                DEFAULT_ROLE_PERMISSIONS.get(norm_role, DEFAULT_ROLE_PERMISSIONS["guest"])
-            )
-            users_list.append(u_dict)
-
-        return jsonify({"status": "success", "users": users_list}), 200
+        return jsonify({"status": "success", "users": users}), 200
     except Exception as e:
         return _error(e)
 
 
 @app.route("/api/users", methods=["POST"])
-def create_user():
-    """Admin endpoint to create a new user with custom permissions."""
-    return register()
-
-
-@app.route("/api/users/<int:user_id>", methods=["PUT"])
-def update_user(user_id):
-    """Admin endpoint to update user details, role, password, and page permissions."""
+def create_personnel_user():
+    """Creates a new Personnel account (triggered by Head of Office)."""
     try:
         data = request.get_json(silent=True) or {}
+        full_name = (data.get("full_name") or data.get("name") or "").strip()
+        email = (data.get("email") or "").strip()
+        username = (data.get("username") or email).strip()
+        password = data.get("password") or ""
+        pages = data.get("pages") or []
+
+        if not full_name or not username or not password:
+            return jsonify({"status": "error", "message": "Full name, email/username, and password are required."}), 400
+
+        if not isinstance(pages, list) or len(pages) == 0:
+            return jsonify({"status": "error", "message": "Please select at least one allowed page."}), 400
+
+        password_hash = generate_password_hash(password)
+
         with engine.begin() as conn:
+            user_cols = _get_table_columns(conn, "users")
+
+            # Prevent duplicate username/email
+            dup_checks = ["LOWER(username) = LOWER(:username)"]
+            params = {"username": username}
+            if "email" in user_cols and email:
+                dup_checks.append("LOWER(email) = LOWER(:email)")
+                params["email"] = email
+
             existing = conn.execute(
-                text("SELECT * FROM users WHERE user_id = :uid"),
-                {"uid": user_id}
+                text(f"SELECT id FROM users WHERE {' OR '.join(dup_checks)} LIMIT 1"),
+                params,
+            ).first()
+            if existing:
+                return jsonify({"status": "error", "message": "An account with that email or username already exists."}), 409
+
+            insert_cols = ["username", "password_hash", "role"]
+            insert_vals = {
+                "username": username,
+                "password_hash": password_hash,
+                "role": "personnel",
+            }
+            if "full_name" in user_cols:
+                insert_cols.append("full_name")
+                insert_vals["full_name"] = full_name
+            if "email" in user_cols and email:
+                insert_cols.append("email")
+                insert_vals["email"] = email
+
+            col_sql = ", ".join(insert_cols)
+            val_sql = ", ".join(f":{c}" for c in insert_cols)
+
+            created_user = conn.execute(
+                text(f"INSERT INTO users ({col_sql}) VALUES ({val_sql}) RETURNING id, username, role"),
+                insert_vals,
             ).mappings().first()
 
-            if not existing:
-                return jsonify({"status": "error", "message": "User not found."}), 404
-
-            role = normalize_role(data.get("role", existing["role"]))
-            full_name = (data.get("full_name") if "full_name" in data else existing["full_name"]) or ""
-            email = (data.get("email") if "email" in data else existing["email"]) or ""
-            employee_id = data.get("employee_id") if "employee_id" in data else existing["employee_id"]
-            position = data.get("position") if "position" in data else existing["position"]
-            barangay = data.get("barangay") if "barangay" in data else existing["barangay"]
-            address = data.get("address") if "address" in data else existing["address"]
-            postal_code = data.get("postal_code") if "postal_code" in data else existing["postal_code"]
-
-            new_password = (data.get("password") or "").strip()
-            password_hash = generate_password_hash(new_password) if new_password else existing["password_hash"]
-
-            conn.execute(text("""
-                UPDATE users
-                SET role = :role,
-                    full_name = :full_name,
-                    email = :email,
-                    password_hash = :password_hash,
-                    employee_id = :employee_id,
-                    position = :position,
-                    barangay = :barangay,
-                    address = :address,
-                    postal_code = :postal_code
-                WHERE user_id = :uid
-            """), {
-                "role": role,
-                "full_name": full_name,
-                "email": email,
-                "password_hash": password_hash,
-                "employee_id": employee_id,
-                "position": position,
-                "barangay": barangay,
-                "address": address,
-                "postal_code": postal_code,
-                "uid": user_id,
-            })
-
-            if "permissions" in data and isinstance(data["permissions"], list):
-                saved_perms = _set_user_permissions(conn, user_id, data["permissions"])
-            else:
-                saved_perms = _get_user_permissions(conn, user_id, role)
+            # Insert page permissions if user_permissions table exists
+            perm_cols = _get_table_columns(conn, "user_permissions")
+            if perm_cols and "user_id" in perm_cols:
+                page_col = next(
+                    (c for c in ("page", "page_name", "module", "permission", "allowed_page") if c in perm_cols),
+                    None,
+                )
+                if page_col:
+                    for page in pages:
+                        conn.execute(
+                            text(f"INSERT INTO user_permissions (user_id, {page_col}) VALUES (:user_id, :page)"),
+                            {"user_id": created_user["id"], "page": page},
+                        )
 
         return jsonify({
             "status": "success",
-            "message": "User account and permissions updated.",
+            "message": f"Personnel account '{full_name}' created successfully.",
             "user": {
-                "user_id": user_id,
-                "role": role,
+                "id": created_user["id"],
+                "username": created_user["username"],
                 "full_name": full_name,
                 "email": email,
-                "employee_id": employee_id,
-                "position": position,
-                "barangay": barangay,
-                "address": address,
-                "postal_code": postal_code,
-                "permissions": saved_perms,
-            }
-        }), 200
-    except Exception as e:
-        return _error(e)
-
-
-@app.route("/api/users/<int:user_id>", methods=["DELETE"])
-def delete_user(user_id):
-    """Admin endpoint to delete a user and their permissions."""
-    try:
-        with engine.begin() as conn:
-            conn.execute(text("DELETE FROM user_permissions WHERE user_id = :uid"), {"uid": user_id})
-            res = conn.execute(text("DELETE FROM users WHERE user_id = :uid"), {"uid": user_id})
-            if res.rowcount == 0:
-                return jsonify({"status": "error", "message": "User not found."}), 404
-        return jsonify({"status": "success", "message": "User deleted successfully."}), 200
+                "role": "personnel",
+                "allowed_pages": pages,
+            },
+        }), 201
     except Exception as e:
         return _error(e)
 
 
 # ------------------------------------------------------------------
-# BUSINESS & PREDICTION ENDPOINTS
+# BUSINESSES & PREDICTIONS ENDPOINTS
 # ------------------------------------------------------------------
-def _parse_filter(value):
-    if not value:
-        return []
-    if isinstance(value, list):
-        items = [str(v) for v in value]
-    else:
-        text_value = str(value).strip()
-        if text_value.startswith("["):
-            try:
-                items = [str(v) for v in json.loads(text_value)]
-            except ValueError:
-                items = []
-        elif "," in text_value:
-            items = text_value.split(",")
-        else:
-            items = [text_value]
-    items = [i.strip().upper() for i in items if i.strip()]
-    return [] if (not items or "ALL" in items) else items
-
-
 @app.route("/api/businesses", methods=["GET"])
 def get_businesses():
     try:
@@ -539,14 +347,12 @@ def get_businesses():
             engine, page, limit,
             "SELECT COUNT(*) FROM businesses",
         )
-        for r in rows:
-            r["compliance_status"] = normalize_business_status_value(r.get("compliance_status"))
         return jsonify({"rows": rows, "page": page, "limit": limit, "total": total}), 200
     except Exception as e:
         return _error(e)
 
 
-@app.route("/api/businesses/stats-summary", methods=["GET", "POST"])
+@app.route("/api/businesses/stats-summary", methods=["GET"])
 def get_businesses_stats_summary():
     try:
         with engine.begin() as conn:
@@ -554,33 +360,9 @@ def get_businesses_stats_summary():
             rows = [dict(row) for row in result.mappings()]
         if not rows:
             return jsonify({"status": "success", "stats": {}, "total": 0}), 200
-
         df = pd.DataFrame(rows)
-        df["compliance_status"] = df["compliance_status"].apply(normalize_business_status_value)
-
-        payload = request.get_json(silent=True) or {}
-        size_filter = _parse_filter(request.args.get("business_size") or payload.get("business_size"))
-        cat_filter = _parse_filter(request.args.get("business_category") or payload.get("business_category"))
-        brgy_filter = _parse_filter(request.args.get("barangay") or payload.get("barangay"))
-        status_filter = _parse_filter(
-            request.args.get("compliance_status")
-            or request.args.get("status")
-            or payload.get("compliance_status")
-            or payload.get("status")
-        )
-        status_filter = [normalize_business_status_value(s) for s in status_filter]
-
-        if size_filter and "business_size" in df.columns:
-            df = df[df["business_size"].astype(str).str.upper().isin(size_filter)]
-        if cat_filter and "business_category" in df.columns:
-            df = df[df["business_category"].astype(str).str.upper().isin(cat_filter)]
-        if brgy_filter and "barangay" in df.columns:
-            df = df[df["barangay"].astype(str).str.upper().isin(brgy_filter)]
-        if status_filter and "compliance_status" in df.columns:
-            df = df[df["compliance_status"].isin(status_filter)]
-
         stats = build_stats(df)
-        return jsonify({"status": "success", "stats": stats, "total": int(len(df))}), 200
+        return jsonify({"status": "success", "stats": stats, "total": len(df)}), 200
     except Exception as e:
         return _error(e)
 
@@ -590,7 +372,6 @@ def _upsert_businesses(rows):
     valid_rows = []
 
     for i, row in enumerate(rows):
-        row["compliance_status"] = normalize_business_status_value(row.get("compliance_status"))
         missing = [f for f in REQUIRED_FIELDS if row.get(f) in (None, "")]
         if missing:
             skipped.append({"row": i, "missing": missing})
@@ -666,13 +447,25 @@ def preview_businesses_file():
             "total_rows": int(len(cleaned_df)),
             "available_sizes": sorted(cleaned_df["business_size"].dropna().unique().tolist()),
             "available_categories": sorted(cleaned_df["business_category"].dropna().unique().tolist()),
-            "available_statuses": ["RENEW", "NEW"],
             "size_category_pairs": cleaned_df[["business_size", "business_category"]].to_dict(orient="records"),
         }), 200
     except ValueError as e:
         return jsonify({"message": str(e)}), 400
     except Exception as e:
         return _error(e)
+
+
+def _parse_filter(value):
+    text_value = (value or "ALL").strip()
+    if text_value.startswith("["):
+        try:
+            items = [str(v) for v in json.loads(text_value)]
+        except ValueError:
+            items = []
+    else:
+        items = [text_value]
+    items = [i.strip().upper() for i in items if i.strip()]
+    return [] if (not items or "ALL" in items) else items
 
 
 @app.route("/api/businesses/upload", methods=["POST"])
@@ -685,21 +478,15 @@ def upload_businesses_file():
         file_storage = request.files["file"]
         print(f">>> 2. Reading Excel file: {file_storage.filename}")
 
-        raw_status_filter = _parse_filter(
-            request.form.get("compliance_status") or request.form.get("business_status") or request.form.get("status")
-        )
-        norm_status_filter = [normalize_business_status_value(s) for s in raw_status_filter]
-
         filters = {
             "business_size": _parse_filter(request.form.get("business_size")),
             "business_category": _parse_filter(request.form.get("business_category")),
             "barangay": _parse_filter(request.form.get("barangay")),
-            "compliance_status": norm_status_filter,
+            "compliance_status": _parse_filter(request.form.get("compliance_status")),
         }
 
         raw_df = read_uploaded_file(file_storage)
         cleaned_df = clean_dataset(raw_df)
-        cleaned_df["compliance_status"] = cleaned_df["compliance_status"].apply(normalize_business_status_value)
         print(">>> 3. File parsed and cleaned successfully")
 
         for column, values in filters.items():
@@ -845,39 +632,40 @@ def get_districts():
         quarter = request.args.get("quarter")
         business_size = request.args.get("business_size")
 
-        base_sql = """
+        where_sql = "WHERE 1=1"
+        params = {}
+
+        if year:
+            where_sql += " AND p.year = :year"
+            params["year"] = int(year)
+        if quarter:
+            where_sql += " AND p.quarter = :quarter"
+            params["quarter"] = quarter
+        if business_size:
+            where_sql += " AND p.business_size = :business_size"
+            params["business_size"] = business_size.upper()
+
+        base_sql = f"""
             SELECT
                 p.barangay,
                 COUNT(DISTINCT p.business_id) AS businesses,
                 SUM(p.actual_tax_gap) / 1000000.0 AS actual_tax_gap,
                 SUM(p.actual_collected) / 1000000.0 AS actual_collected,
                 SUM(p.forecasted_revenue) / 1000000.0 AS forecasted_revenue,
-                CASE
-                    WHEN SUM(p.forecasted_revenue) > 0
-                    THEN (SUM(p.actual_collected) / SUM(p.forecasted_revenue)) * 100.0
-                    ELSE AVG(p.performance_score)
-                END AS performance_score
+                AVG(p.performance_score) AS performance_score
             FROM predictions p
-            WHERE 1=1
+            {where_sql}
+            GROUP BY p.barangay
+            ORDER BY p.barangay
+            LIMIT :limit OFFSET :offset
         """
-        params = {}
 
-        if year:
-            base_sql += " AND p.year = :year"
-            params["year"] = int(year)
-        if quarter:
-            base_sql += " AND p.quarter = :quarter"
-            params["quarter"] = quarter
-        if business_size:
-            base_sql += " AND p.business_size = :business_size"
-            params["business_size"] = business_size.upper()
-
-        base_sql += " GROUP BY p.barangay ORDER BY p.barangay LIMIT :limit OFFSET :offset"
+        count_sql = f"SELECT COUNT(DISTINCT p.barangay) FROM predictions p {where_sql}"
 
         with engine.begin() as conn:
             result = conn.execute(text(base_sql), {**params, "limit": limit, "offset": offset})
             rows = [dict(row) for row in result.mappings()]
-            total = conn.execute(text("SELECT COUNT(DISTINCT barangay) FROM predictions")).scalar()
+            total = conn.execute(text(count_sql), params).scalar()
 
         return jsonify({"rows": rows, "page": page, "limit": limit, "total": total}), 200
     except Exception as e:
@@ -896,9 +684,7 @@ def get_count_by():
 
         counts = {}
         for item in rows:
-            val = item.get(key) if item.get(key) else '—'
-            if key == "compliance_status":
-                val = normalize_business_status_value(val)
+            val = item.get(key) if item.get(key) else "—"
             counts[val] = counts.get(val, 0) + 1
 
         result = sorted([[k, v] for k, v in counts.items()], key=lambda x: x[1], reverse=True)
@@ -919,24 +705,24 @@ def get_barangay_size():
 
         counts = {}
         for row in rows:
-            barangay = row.get('barangay') if row.get('barangay') else '—'
-            size = row.get('business_size') if row.get('business_size') else '—'
+            barangay = row.get("barangay") if row.get("barangay") else "—"
+            size = row.get("business_size") if row.get("business_size") else "—"
 
             if barangay not in counts:
                 counts[barangay] = {
-                    'barangay': barangay,
-                    'MICRO': 0,
-                    'SMALL': 0,
-                    'MEDIUM': 0,
-                    'LARGE': 0,
-                    'total': 0,
+                    "barangay": barangay,
+                    "MICRO": 0,
+                    "SMALL": 0,
+                    "MEDIUM": 0,
+                    "LARGE": 0,
+                    "total": 0,
                 }
 
-            if size in ['MICRO', 'SMALL', 'MEDIUM', 'LARGE']:
+            if size in ["MICRO", "SMALL", "MEDIUM", "LARGE"]:
                 counts[barangay][size] += 1
-            counts[barangay]['total'] += 1
+            counts[barangay]["total"] += 1
 
-        result = sorted(counts.values(), key=lambda x: x['barangay'])
+        result = sorted(counts.values(), key=lambda x: x["barangay"])
 
         return jsonify({"result": result}), 200
     except Exception as e:

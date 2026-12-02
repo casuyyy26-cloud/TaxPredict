@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   BarChart2,
   MapPin,
@@ -7,9 +7,8 @@ import {
   Map,
   FileOutput,
   Info,
-  Users,
-  ShieldAlert,
-  Eye
+  UserPlus,
+  Eye,
 } from 'lucide-react';
 
 import { useApp } from '../../context/AppContext';
@@ -22,77 +21,116 @@ import ResultExportPage from './ResultExportPage';
 import AboutUsPage from './AboutUsPage';
 import Create_Signup_Admin from '../Admin/Create_Signup_Admin';
 
-const NAV = [
+const ALL_NAV = [
   {
     id: 'analytics',
+    permKey: 'Analytics',
     label: 'Revenue Analytics & Forecast',
-    icon: BarChart2
+    icon: BarChart2,
+    roles: ['head_of_office', 'personnel', 'viewer'],
   },
   {
     id: 'districts',
+    permKey: 'Districts',
     label: 'District Performance',
-    icon: MapPin
+    icon: MapPin,
+    roles: ['head_of_office', 'personnel', 'viewer'],
   },
   {
     id: 'ingestion',
+    permKey: 'Ingestion',
     label: 'Data Ingestion & Prep',
-    icon: Database
+    icon: Database,
+    roles: ['head_of_office', 'personnel'],
   },
   {
     id: 'heatmap',
+    permKey: 'Heatmap',
     label: 'Cabuyao Heatmap',
-    icon: Map
+    icon: Map,
+    roles: ['head_of_office', 'personnel', 'viewer'],
   },
   {
     id: 'reports',
+    permKey: 'Reports',
     label: 'Reports & Export',
-    icon: FileOutput
+    icon: FileOutput,
+    roles: ['head_of_office', 'personnel'],
+  },
+  {
+    id: 'create_personnel',
+    permKey: 'CreatePersonnel',
+    label: 'Create Personnel Account',
+    icon: UserPlus,
+    roles: ['head_of_office'],
   },
   {
     id: 'about',
+    permKey: 'About',
     label: 'About Us',
-    icon: Info
+    icon: Info,
+    roles: ['head_of_office', 'personnel', 'viewer'],
   },
-  {
-    id: 'accounts',
-    label: 'Account Management',
-    icon: Users,
-    adminOnly: true
-  }
 ];
 
 export default function LguLayout() {
-  const { currentUser, role, isAdmin, isReadOnly, hasPermission, logout } = useApp();
+  const { auth, logout } = useApp();
 
-  // Filter navigation items based on the user's role & user_permissions rows
-  const allowedNav = useMemo(() => {
-    return NAV.filter(item => {
-      if (item.adminOnly && !isAdmin) return false;
-      return hasPermission(item.id);
-    });
-  }, [isAdmin, hasPermission]);
+  const role = auth?.role || 'viewer';
+  const isViewer = role === 'viewer';
+  const isHeadOfOffice = role === 'head_of_office';
 
-  const [tab, setTab] = useState(() => allowedNav[0]?.id || 'analytics');
+  const visibleNav = useMemo(() => {
+    const roleFiltered = ALL_NAV.filter((item) => item.roles.includes(role));
 
-  // Ensure active tab is always permitted when switching users/permissions
-  useEffect(() => {
-    if (allowedNav.length > 0 && !allowedNav.some(n => n.id === tab)) {
-      setTab(allowedNav[0].id);
+    // If a Personnel account has explicit allowedPages configured, respect them (always keeping About Us)
+    if (
+      role === 'personnel' &&
+      Array.isArray(auth?.allowedPages) &&
+      auth.allowedPages.length > 0
+    ) {
+      const allowedLower = auth.allowedPages.map((p) => String(p).toLowerCase());
+      const matched = roleFiltered.filter(
+        (item) =>
+          item.id === 'about' ||
+          allowedLower.includes(item.permKey.toLowerCase()) ||
+          allowedLower.includes(item.id.toLowerCase()) ||
+          (allowedLower.includes('dashboard') && item.id === 'analytics') ||
+          (allowedLower.includes('forecasting') && item.id === 'analytics') ||
+          (allowedLower.includes('compliance') && item.id === 'districts')
+      );
+      return matched.length > 0 ? matched : roleFiltered;
     }
-  }, [allowedNav, tab]);
 
-  const roleMeta = {
-    admin:   { portalLabel: 'System Admin Portal', badgeBg: '#dbeafe', badgeColor: '#1e40af', title: 'System Administrator' },
-    officer: { portalLabel: 'BPLO Officer Portal', badgeBg: '#dcfce7', badgeColor: '#166534', title: 'BPLO Officer' },
-    guest:   { portalLabel: 'Guest Viewer Portal', badgeBg: '#f1f5f9', badgeColor: '#475569', title: 'Guest Evaluator' },
-  }[role] || { portalLabel: 'TaxPredict Portal', badgeBg: '#f1f5f9', badgeColor: '#475569', title: 'User' };
+    return roleFiltered;
+  }, [role, auth]);
+
+  const [tab, setTab] = useState('analytics');
+
+  useEffect(() => {
+    if (!visibleNav.some((item) => item.id === tab)) {
+      setTab(visibleNav[0]?.id || 'analytics');
+    }
+  }, [visibleNav, tab]);
+
+  const portalSubtitle = isHeadOfOffice
+    ? 'Head of Office Portal'
+    : isViewer
+    ? 'Public Viewer Portal'
+    : 'Personnel Portal';
+
+  const roleTitle = isHeadOfOffice
+    ? 'Head of Office'
+    : isViewer
+    ? 'View-Only Access (No Account)'
+    : 'Personnel';
 
   return (
     <div
       style={{
         display: 'flex',
         minHeight: '100vh',
-        background: '#f0f4f8'
+        background: '#f0f4f8',
       }}
     >
       {/* ==================== SIDEBAR ==================== */}
@@ -101,7 +139,7 @@ export default function LguLayout() {
         <div
           style={{
             padding: '20px 16px 12px',
-            borderBottom: '1px solid #e2e8f0'
+            borderBottom: '1px solid #e2e8f0',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -129,12 +167,12 @@ export default function LguLayout() {
                 style={{
                   fontSize: 10,
                   color: '#94a3b8',
-                  fontWeight: 600,
+                  fontWeight: 500,
                   textTransform: 'uppercase',
-                  letterSpacing: '0.05em'
+                  letterSpacing: '0.05em',
                 }}
               >
-                {roleMeta.portalLabel}
+                {portalSubtitle}
               </div>
             </div>
           </div>
@@ -142,7 +180,7 @@ export default function LguLayout() {
 
         {/* ==================== NAVIGATION ==================== */}
         <nav style={{ padding: '12px 0', flex: 1 }}>
-          {allowedNav.map(({ id, label, icon: Icon }) => (
+          {visibleNav.map(({ id, label, icon: Icon }) => (
             <div
               key={id}
               className={`nav-item ${tab === id ? 'active' : ''}`}
@@ -158,58 +196,33 @@ export default function LguLayout() {
         <div style={{ padding: 16, borderTop: '1px solid #e2e8f0' }}>
           <div
             style={{
-              fontSize: 10,
+              fontSize: 11,
               color: '#94a3b8',
-              marginBottom: 6,
+              marginBottom: 4,
               textTransform: 'uppercase',
               letterSpacing: '0.04em',
-              fontWeight: 600
+              fontWeight: 600,
             }}
           >
             Signed in as
           </div>
-
-          <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a', marginBottom: 2 }}>
-            {currentUser?.full_name || roleMeta.title}
+          <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>
+            {auth?.name || (isViewer ? 'Viewer' : isHeadOfOffice ? 'Head of Office' : 'Personnel')}
+          </div>
+          <div style={{ fontSize: 11, color: '#64748b', marginBottom: 12 }}>
+            {roleTitle}
           </div>
 
-          <div style={{ fontSize: 11, color: '#64748b', marginBottom: 8, wordBreak: 'break-all' }}>
-            {currentUser?.employee_id || currentUser?.email}
-          </div>
-
-          <div style={{ marginBottom: 14 }}>
-            <span
-              style={{
-                display: 'inline-block',
-                padding: '3px 8px',
-                borderRadius: 999,
-                fontSize: 10,
-                fontWeight: 700,
-                background: roleMeta.badgeBg,
-                color: roleMeta.badgeColor,
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em'
-              }}
-            >
-              {currentUser?.position || roleMeta.title}
-            </span>
-          </div>
-
-          {/* Sign Out */}
           <button
             style={{
               width: '100%',
               justifyContent: 'center',
               fontSize: 12,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              cursor: 'pointer'
             }}
             onClick={logout}
           >
             <LogOut size={14} />
-            Sign out
+            {isViewer ? 'Exit View-Only' : 'Sign out'}
           </button>
         </div>
       </div>
@@ -220,78 +233,89 @@ export default function LguLayout() {
           flex: 1,
           display: 'flex',
           flexDirection: 'column',
-          overflow: 'hidden'
+          overflow: 'hidden',
         }}
       >
         {/* ==================== TOPBAR ==================== */}
         <div className="topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div style={{ fontSize: 15, fontWeight: 600, color: '#0f172a' }}>
-              {NAV.find(n => n.id === tab)?.label}
-            </div>
-            {isReadOnly && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontSize: 15, fontWeight: 600, color: '#0f172a' }}>
+              {visibleNav.find((n) => n.id === tab)?.label}
+            </span>
+            {isViewer && (
               <span
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: 5,
+                  fontSize: 11.5,
+                  fontWeight: 600,
                   padding: '3px 10px',
                   borderRadius: 999,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  background: '#fef3c7',
-                  color: '#92400e',
-                  border: '1px solid #fde68a'
+                  background: '#eff6ff',
+                  color: '#1d4ed8',
+                  border: '1px solid #bfdbfe',
                 }}
               >
-                <Eye size={12} /> Read-Only Guest View
+                <Eye size={13} />
+                View-Only Mode
               </span>
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <div style={{ fontSize: 12, color: '#64748b' }}>
-              Allowed Views: <strong>{allowedNav.length}</strong>
+          {!isViewer && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div style={{ position: 'relative', cursor: 'pointer' }}>
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="#64748b"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                  <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                </svg>
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: -5,
+                    right: -5,
+                    width: 17,
+                    height: 17,
+                    background: '#dc2626',
+                    borderRadius: '50%',
+                    fontSize: 10,
+                    color: '#fff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontWeight: 700,
+                  }}
+                >
+                  4
+                </span>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* ==================== PAGE CONTENT ==================== */}
         <div className="main-area">
-          {!hasPermission(tab) ? (
-            <div
-              style={{
-                background: '#fff',
-                borderRadius: 12,
-                padding: 40,
-                textAlign: 'center',
-                maxWidth: 480,
-                margin: '60px auto',
-                border: '1px solid #e2e8f0'
-              }}
-            >
-              <ShieldAlert size={40} color="#dc2626" style={{ marginBottom: 12 }} />
-              <h3 style={{ fontSize: 18, fontWeight: 700, color: '#0f172a', marginBottom: 8 }}>
-                Access Restricted
-              </h3>
-              <p style={{ fontSize: 13, color: '#64748b', lineHeight: 1.6 }}>
-                Your account ({roleMeta.title}) does not have permission to view this module.
-                Please contact a System Administrator if you require access.
-              </p>
-            </div>
-          ) : (
-            <>
-              {tab === 'analytics' && <AnalyticsPage />}
-              {tab === 'districts' && <BarangaysPage />}
-              {tab === 'ingestion' && (
-                <DataIngestionPage onVisualize={() => setTab('analytics')} />
-              )}
-              {tab === 'heatmap' && <CabuyaoheatmapPage variant="internal" />}
-              {tab === 'reports' && <ResultExportPage />}
-              {tab === 'about' && <AboutUsPage />}
-              {tab === 'accounts' && isAdmin && <Create_Signup_Admin embedded />}
-            </>
+          {tab === 'analytics' && <AnalyticsPage readOnly={isViewer} />}
+          {tab === 'districts' && <BarangaysPage readOnly={isViewer} />}
+          {tab === 'ingestion' && !isViewer && (
+            <DataIngestionPage onVisualize={() => setTab('analytics')} />
           )}
+          {tab === 'heatmap' && (
+            <CabuyaoheatmapPage variant={isViewer ? 'public' : 'internal'} readOnly={isViewer} />
+          )}
+          {tab === 'reports' && !isViewer && <ResultExportPage readOnly={isViewer} />}
+          {tab === 'create_personnel' && isHeadOfOffice && <Create_Signup_Admin embedded />}
+          {tab === 'about' && <AboutUsPage />}
         </div>
       </div>
     </div>

@@ -1,34 +1,25 @@
 import { AppProvider, useApp } from "./context/AppContext";
 import LoginPage from "./pages/LoginPage";
 import LguLayout from "./pages/lgu/LguLayout";
-import Create_Signup_Visitor from "./pages/Visitor/Create_Signup_Visitor";
 import Create_Signup_Admin from "./pages/Admin/Create_Signup_Admin";
 
 function Router() {
-  const { screen, currentUser, isAdmin } = useApp();
+  const { screen, auth } = useApp();
 
-  // Public screens accessible before login
-  if (screen === "signup") {
-    return <Create_Signup_Visitor />;
-  }
-  if (screen === "login" || !currentUser) {
-    return <LoginPage />;
+  if (screen === "createPersonnel" || screen === "adminSignup") {
+    return <Create_Signup_Admin />;
   }
 
-  // Admin-only account creation / management screen
-  if (screen === "adminSignup") {
-    return isAdmin ? <Create_Signup_Admin /> : <LguLayout />;
+  if (
+    screen === "personnel" ||
+    screen === "head_of_office" ||
+    screen === "viewer" ||
+    auth
+  ) {
+    return <LguLayout />;
   }
 
-  // Authenticated portal (Admin, BPLO Officer, or Guest)
-  switch (screen) {
-    case "lgu":
-    case "admin":
-    case "guest":
-      return <LguLayout />;
-    default:
-      return <LguLayout />;
-  }
+  return <LoginPage />;
 }
 
 export default function App() {
