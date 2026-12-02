@@ -1,117 +1,88 @@
-import { useState } from "react";
-import { useApp, DEFAULT_ROLE_PERMISSIONS } from "../../context/AppContext";
+import { Eye, ArrowLeft } from "lucide-react";
+import { useApp } from "../../context/AppContext";
 import "../../index.css";
 
 export default function Create_Signup_Visitor() {
-  const { setScreen, registerAccount } = useApp();
-
-  const [form, setForm] = useState({
-    name: "",
-    email: "",
-    address: "",
-    postal: "4025",
-    brgy: "",
-    password: "",
-    confirmPassword: "",
-  });
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState("");
-
-  const handleChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
-  };
-
-  const handleSignup = async (e) => {
-    if (e) e.preventDefault();
-    setMessage("");
-
-    if (!form.name.trim() || !form.email.trim() || !form.password || !form.confirmPassword) {
-      setMessage("❌ Please fill in Full Name, Email, and Password.");
-      return;
-    }
-    if (form.password !== form.confirmPassword) {
-      setMessage("❌ Passwords do not match.");
-      return;
-    }
-    if (form.password.length < 6) {
-      setMessage("❌ Password must be at least 6 characters.");
-      return;
-    }
-
-    setLoading(true);
-    try {
-      await registerAccount(
-        {
-          role: "guest",
-          full_name: form.name.trim(),
-          email: form.email.trim(),
-          address: form.address.trim(),
-          postal_code: form.postal.trim() || "4025",
-          barangay: form.brgy.trim(),
-          position: "Guest Evaluator",
-          password: form.password,
-          permissions: DEFAULT_ROLE_PERMISSIONS.guest,
-        },
-        true // Automatically signs the guest into the portal after registration
-      );
-      setMessage(`✅ Guest account "${form.name}" created! Entering portal...`);
-    } catch (err) {
-      setMessage(`❌ ${err.message}`);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { setScreen, enterViewerMode } = useApp();
 
   return (
-    <div className="signup-container">
-      <div className="signup-card">
-        <h2 className="signup-title">Create Guest Account</h2>
+    <div
+      style={{
+        minHeight: "100vh",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        background: "#f0f4f8",
+        padding: 24,
+      }}
+    >
+      <div
+        style={{
+          maxWidth: 440,
+          width: "100%",
+          background: "#fff",
+          borderRadius: 14,
+          border: "1px solid #e2e8f0",
+          padding: 32,
+          boxShadow: "0 4px 20px rgba(15, 23, 42, 0.06)",
+        }}
+      >
+        <div
+          style={{
+            width: 42,
+            height: 42,
+            borderRadius: 10,
+            background: "#eff6ff",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            marginBottom: 16,
+          }}
+        >
+          <Eye size={20} color="#2563eb" />
+        </div>
 
-        {[
-          { name: "name", label: "Full Name *", type: "text" },
-          { name: "email", label: "Email *", type: "email" },
-          { name: "address", label: "Address", type: "text" },
-          { name: "postal", label: "Postal Code", type: "text" },
-          { name: "brgy", label: "Barangay", type: "text" },
-          { name: "password", label: "Password *", type: "password" },
-          { name: "confirmPassword", label: "Confirm Password *", type: "password" },
-        ].map(({ name, label, type }) => (
-          <div key={name} className="form-group">
-            <label className="form-label">{label}</label>
-            <input
-              type={type}
-              name={name}
-              placeholder={`Enter ${label.replace(" *", "")}`}
-              value={form[name]}
-              onChange={handleChange}
-              className="form-input"
-              disabled={loading}
-            />
-          </div>
-        ))}
+        <h2 style={{ fontSize: 20, fontWeight: 700, color: "#0f172a", marginBottom: 8 }}>
+          Public Viewer Access Enabled
+        </h2>
+        <p style={{ fontSize: 13.5, color: "#475569", lineHeight: 1.6, marginBottom: 22 }}>
+          Guest account registration is no longer required. Public users can inspect
+          Cabuyao tax revenue forecasts, district performance, spatial heatmaps, and
+          fiscal reports directly in <strong>passwordless, read-only Viewer mode</strong>.
+        </p>
 
         <button
-          onClick={handleSignup}
-          disabled={loading}
-          className={`signup-button ${loading ? "loading" : ""}`}
+          type="button"
+          className="btn-primary"
+          onClick={enterViewerMode}
+          style={{ width: "100%", justifyContent: "center", padding: 11 }}
         >
-          {loading ? "Saving to Supabase..." : "Sign Up & Enter Portal"}
+          Enter Read-Only Viewer Portal →
         </button>
 
         <button
+          type="button"
           onClick={() => setScreen("login")}
-          className="back-button"
-          style={{ marginTop: "12px" }}
-          disabled={loading}
+          style={{
+            width: "100%",
+            marginTop: 10,
+            padding: 10,
+            borderRadius: 8,
+            border: "1px solid #cbd5e1",
+            background: "#fff",
+            color: "#334155",
+            fontSize: 13,
+            fontWeight: 500,
+            cursor: "pointer",
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 6,
+          }}
         >
-          ⬅ Back to Login
+          <ArrowLeft size={14} />
+          Back to Sign In
         </button>
-
-        {message && (
-          <div className={`signup-message ${message.includes("✅") ? "success" : "error"}`}>
-            {message}
-          </div>
-        )}
       </div>
     </div>
   );

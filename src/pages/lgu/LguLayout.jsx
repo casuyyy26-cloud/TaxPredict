@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   BarChart2,
   MapPin,
@@ -6,8 +6,8 @@ import {
   LogOut,
   Map,
   FileOutput,
+  Users,
   Info,
-  UserPlus,
   Eye,
 } from 'lucide-react';
 
@@ -18,112 +18,83 @@ import BarangaysPage from './BarangaysPage';
 import DataIngestionPage from '../DataIngestion/DataIngestionPage';
 import CabuyaoheatmapPage from '../HeatMap/CabuyaoheatmapPage';
 import ResultExportPage from './ResultExportPage';
-import AboutUsPage from './AboutUsPage';
 import Create_Signup_Admin from '../Admin/Create_Signup_Admin';
+import AboutUsPage from './AboutUsPage';
 
-const ALL_NAV = [
+const NAV = [
   {
     id: 'analytics',
-    permKey: 'Analytics',
     label: 'Revenue Analytics & Forecast',
     icon: BarChart2,
-    roles: ['head_of_office', 'personnel', 'viewer'],
   },
   {
     id: 'districts',
-    permKey: 'Districts',
     label: 'District Performance',
     icon: MapPin,
-    roles: ['head_of_office', 'personnel', 'viewer'],
   },
   {
     id: 'ingestion',
-    permKey: 'Ingestion',
     label: 'Data Ingestion & Prep',
     icon: Database,
-    roles: ['head_of_office', 'personnel'],
   },
   {
     id: 'heatmap',
-    permKey: 'Heatmap',
     label: 'Cabuyao Heatmap',
     icon: Map,
-    roles: ['head_of_office', 'personnel', 'viewer'],
   },
   {
     id: 'reports',
-    permKey: 'Reports',
     label: 'Reports & Export',
     icon: FileOutput,
-    roles: ['head_of_office', 'personnel'],
   },
   {
-    id: 'create_personnel',
-    permKey: 'CreatePersonnel',
-    label: 'Create Personnel Account',
-    icon: UserPlus,
-    roles: ['head_of_office'],
+    id: 'personnel',
+    label: 'Manage Personnel',
+    icon: Users,
   },
   {
     id: 'about',
-    permKey: 'About',
     label: 'About Us',
     icon: Info,
-    roles: ['head_of_office', 'personnel', 'viewer'],
   },
 ];
 
+const ROLE_LABELS = {
+  head_of_office: {
+    portalTitle: 'Head of Office Portal',
+    roleBadge: 'Head of Office',
+  },
+  personnel: {
+    portalTitle: 'BPLO Personnel Portal',
+    roleBadge: 'Authorized Personnel',
+  },
+  viewer: {
+    portalTitle: 'Public Transparency Portal',
+    roleBadge: 'Public Viewer · Read-Only',
+  },
+};
+
 export default function LguLayout() {
-  const { auth, logout } = useApp();
+  const { currentUser, role, isViewer, canAccessPage, logout } = useApp();
 
-  const role = auth?.role || 'viewer';
-  const isViewer = role === 'viewer';
-  const isHeadOfOffice = role === 'head_of_office';
+  const visibleNav = useMemo(
+    () => NAV.filter((item) => canAccessPage(item.id)),
+    [role, currentUser]
+  );
 
-  const visibleNav = useMemo(() => {
-    const roleFiltered = ALL_NAV.filter((item) => item.roles.includes(role));
-
-    // If a Personnel account has explicit allowedPages configured, respect them (always keeping About Us)
-    if (
-      role === 'personnel' &&
-      Array.isArray(auth?.allowedPages) &&
-      auth.allowedPages.length > 0
-    ) {
-      const allowedLower = auth.allowedPages.map((p) => String(p).toLowerCase());
-      const matched = roleFiltered.filter(
-        (item) =>
-          item.id === 'about' ||
-          allowedLower.includes(item.permKey.toLowerCase()) ||
-          allowedLower.includes(item.id.toLowerCase()) ||
-          (allowedLower.includes('dashboard') && item.id === 'analytics') ||
-          (allowedLower.includes('forecasting') && item.id === 'analytics') ||
-          (allowedLower.includes('compliance') && item.id === 'districts')
-      );
-      return matched.length > 0 ? matched : roleFiltered;
-    }
-
-    return roleFiltered;
-  }, [role, auth]);
-
-  const [tab, setTab] = useState('analytics');
+  const [tab, setTab] = useState(() => visibleNav[0]?.id || 'analytics');
 
   useEffect(() => {
-    if (!visibleNav.some((item) => item.id === tab)) {
-      setTab(visibleNav[0]?.id || 'analytics');
+    if (visibleNav.length > 0 && !visibleNav.some((item) => item.id === tab)) {
+      setTab(visibleNav[0].id);
     }
   }, [visibleNav, tab]);
 
-  const portalSubtitle = isHeadOfOffice
-    ? 'Head of Office Portal'
-    : isViewer
-    ? 'Public Viewer Portal'
-    : 'Personnel Portal';
-
-  const roleTitle = isHeadOfOffice
-    ? 'Head of Office'
-    : isViewer
-    ? 'View-Only Access (No Account)'
-    : 'Personnel';
+  const roleMeta = ROLE_LABELS[role] || ROLE_LABELS.personnel;
+  const displayName =
+    currentUser?.fullName ||
+    currentUser?.username ||
+    (isViewer ? 'Public Viewer' : 'BPLO Officer');
 
   return (
     <div
@@ -142,8 +113,20 @@ export default function LguLayout() {
             borderBottom: '1px solid #e2e8f0',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ background: '#2563eb', borderRadius: 8, padding: 7 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <div
+              style={{
+                background: '#2563eb',
+                borderRadius: 8,
+                padding: 7,
+              }}
+            >
               <svg
                 width="18"
                 height="18"
@@ -160,7 +143,13 @@ export default function LguLayout() {
             </div>
 
             <div>
-              <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>
+              <div
+                style={{
+                  fontSize: 14,
+                  fontWeight: 700,
+                  color: '#0f172a',
+                }}
+              >
                 TaxPredict
               </div>
               <div
@@ -172,7 +161,7 @@ export default function LguLayout() {
                   letterSpacing: '0.05em',
                 }}
               >
-                {portalSubtitle}
+                {roleMeta.portalTitle}
               </div>
             </div>
           </div>
@@ -207,10 +196,10 @@ export default function LguLayout() {
             Signed in as
           </div>
           <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>
-            {auth?.name || (isViewer ? 'Viewer' : isHeadOfOffice ? 'Head of Office' : 'Personnel')}
+            {displayName}
           </div>
           <div style={{ fontSize: 11, color: '#64748b', marginBottom: 12 }}>
-            {roleTitle}
+            {roleMeta.roleBadge}
           </div>
 
           <button
@@ -222,7 +211,7 @@ export default function LguLayout() {
             onClick={logout}
           >
             <LogOut size={14} />
-            {isViewer ? 'Exit View-Only' : 'Sign out'}
+            {isViewer ? 'Exit Viewer Mode' : 'Sign out'}
           </button>
         </div>
       </div>
@@ -238,84 +227,57 @@ export default function LguLayout() {
       >
         {/* ==================== TOPBAR ==================== */}
         <div className="topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontSize: 15, fontWeight: 600, color: '#0f172a' }}>
-              {visibleNav.find((n) => n.id === tab)?.label}
-            </span>
+          <div style={{ fontSize: 15, fontWeight: 600, color: '#0f172a' }}>
+            {visibleNav.find((n) => n.id === tab)?.label}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             {isViewer && (
               <span
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 5,
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                  padding: '3px 10px',
+                  gap: 6,
+                  padding: '4px 10px',
                   borderRadius: 999,
                   background: '#eff6ff',
-                  color: '#1d4ed8',
                   border: '1px solid #bfdbfe',
+                  color: '#1d4ed8',
+                  fontSize: 11.5,
+                  fontWeight: 600,
                 }}
               >
                 <Eye size={13} />
-                View-Only Mode
+                Read-Only Viewer Mode
               </span>
             )}
           </div>
-
-          {!isViewer && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-              <div style={{ position: 'relative', cursor: 'pointer' }}>
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#64748b"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-                  <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-                </svg>
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: -5,
-                    right: -5,
-                    width: 17,
-                    height: 17,
-                    background: '#dc2626',
-                    borderRadius: '50%',
-                    fontSize: 10,
-                    color: '#fff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontWeight: 700,
-                  }}
-                >
-                  4
-                </span>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* ==================== PAGE CONTENT ==================== */}
         <div className="main-area">
-          {tab === 'analytics' && <AnalyticsPage readOnly={isViewer} />}
-          {tab === 'districts' && <BarangaysPage readOnly={isViewer} />}
-          {tab === 'ingestion' && !isViewer && (
-            <DataIngestionPage onVisualize={() => setTab('analytics')} />
+          {tab === 'analytics' && canAccessPage('analytics') && (
+            <AnalyticsPage readOnly={isViewer} />
           )}
-          {tab === 'heatmap' && (
-            <CabuyaoheatmapPage variant={isViewer ? 'public' : 'internal'} readOnly={isViewer} />
+          {tab === 'districts' && canAccessPage('districts') && (
+            <BarangaysPage readOnly={isViewer} />
           )}
-          {tab === 'reports' && !isViewer && <ResultExportPage readOnly={isViewer} />}
-          {tab === 'create_personnel' && isHeadOfOffice && <Create_Signup_Admin embedded />}
-          {tab === 'about' && <AboutUsPage />}
+          {tab === 'ingestion' && canAccessPage('ingestion') && !isViewer && (
+            <DataIngestionPage
+              onVisualize={() => {
+                if (canAccessPage('analytics')) setTab('analytics');
+              }}
+            />
+          )}
+          {tab === 'heatmap' && canAccessPage('heatmap') && (
+            <CabuyaoheatmapPage variant="internal" readOnly={isViewer} />
+          )}
+          {tab === 'reports' && canAccessPage('reports') && (
+            <ResultExportPage readOnly={isViewer} />
+          )}
+          {tab === 'personnel' && canAccessPage('personnel') && (
+            <Create_Signup_Admin embedded />
+          )}
+          {tab === 'about' && canAccessPage('about') && <AboutUsPage />}
         </div>
       </div>
     </div>

@@ -14,7 +14,7 @@ const MODULES = [
     n: '1.',
     icon: TrendingUp,
     title: 'Revenue Forecasting',
-    desc: 'Machine learning models applied to LGU datasets to predict monthly and annual business tax collections for Cabuyao.',
+    desc: 'Machine learning models applied to LGU datasets to predict quarterly and annual business tax collections for Cabuyao.',
   },
   {
     n: '2.',
@@ -25,8 +25,8 @@ const MODULES = [
   {
     n: '3.',
     icon: Layers,
-    title: 'Role-Tailored Web Platform',
-    desc: 'Web dashboard designed for the BPLO Head of Office, Personnel, and open read-only Viewers in Cabuyao.',
+    title: 'Role-Based Portal Architecture',
+    desc: 'Role-based responsive Web UI for BPLO Head of Office, authorized Personnel, and passwordless public Viewers.',
   },
   {
     n: '4.',
@@ -39,14 +39,14 @@ const MODULES = [
 const SCOPE_ITEMS = [
   { label: 'Target Entity', text: 'City of Cabuyao Business Permit & Licensing Office (BPLO).' },
   { label: 'Geographic Scope', text: 'All barangays within the City of Cabuyao municipal boundary.' },
-  { label: 'Target Users', text: 'BPLO Head of Office, Personnel, and public Viewers.' },
-  { label: 'Deployment Platforms', text: 'Responsive Web Dashboard (Head of Office, Personnel, and account-free View-Only portals).' },
+  { label: 'Target Users', text: 'BPLO Head of Office, authorized BPLO Personnel, and passwordless public Viewers.' },
+  { label: 'Deployment Platforms', text: 'Responsive Web Dashboard (Head of Office, Personnel & Read-Only Viewer portals).' },
 ];
 
 const COMPLIANCE_ITEMS = [
   { label: 'RA 10173 (Data Privacy Act)', text: 'Anonymization of sensitive taxpayer records in public-facing analytics.' },
   { label: 'Local Tax Code Compliance', text: 'Aligned with Cabuyao municipal ordinance schedules and assessment workflows.' },
-  { label: 'Role-Based Access Control (RBAC)', text: 'Separation of public read-only Viewer dashboards from BPLO Head of Office and Personnel tools.' },
+  { label: 'Role-Based Access Control (RBAC)', text: 'Separation of passwordless read-only Viewer access, scoped Personnel modules, and Head of Office governance.' },
   { label: 'Audit Logging', text: 'System-wide tracking of activities and verification for transparency.' },
 ];
 
@@ -84,7 +84,7 @@ export default function AboutUsPage() {
         <div style={{ fontSize: 13.5, lineHeight: 1.6, opacity: 0.9, maxWidth: 820 }}>
           TaxPredict focuses on predictive revenue forecasting and barangay-level spatial analytics to help
           the City of Cabuyao transition from static record-keeping to proactive, data-driven revenue governance.
-          The system serves the BPLO Head of Office, Personnel, and public Viewers in Cabuyao.
+          The system serves BPLO Head of Office administrators, authorized Personnel, and public Viewers in Cabuyao.
         </div>
       </div>
 
