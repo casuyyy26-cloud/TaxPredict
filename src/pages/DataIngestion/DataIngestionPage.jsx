@@ -13,6 +13,7 @@ import {
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
+import { useTheme } from "../../context/ThemeContext";
 
 const API_URL =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) ||
@@ -82,6 +83,7 @@ async function api(path, init, fallback = "Something went wrong.") {
 }
 
 export default function DataIngestionPage({ onVisualize }) {
+  const { isDark } = useTheme();
   const inputRef = useRef(null);
   const [file, setFile] = useState(null);
   const [rows, setRows] = useState(null);
@@ -221,7 +223,8 @@ export default function DataIngestionPage({ onVisualize }) {
       const cat = String(r.business_category || "").toUpperCase();
       const brgy = String(r.barangay || "").toUpperCase();
       const rawComp = String(r.compliance_status || "").toUpperCase();
-      const comp = rawComp === "FULL" || rawComp.startsWith("RENEW") ? "RENEW" : "NEW";
+      const comp =
+        rawComp === "FULL" || rawComp.startsWith("RENEW") ? "RENEW" : "NEW";
 
       return (
         (!filters.size.length || filters.size.includes(sz)) &&
@@ -243,7 +246,8 @@ export default function DataIngestionPage({ onVisualize }) {
       const cat = String(r.business_category || "UNKNOWN").toUpperCase();
       const brgy = String(r.barangay || "UNKNOWN").toUpperCase();
       const rawComp = String(r.compliance_status || "").toUpperCase();
-      const comp = rawComp === "FULL" || rawComp.startsWith("RENEW") ? "RENEW" : "NEW";
+      const comp =
+        rawComp === "FULL" || rawComp.startsWith("RENEW") ? "RENEW" : "NEW";
 
       by_size[sz] = (by_size[sz] || 0) + 1;
       by_category[cat] = (by_category[cat] || 0) + 1;
@@ -336,10 +340,28 @@ export default function DataIngestionPage({ onVisualize }) {
     setErrors(["The Visualization button isn't connected yet."]);
   };
 
+  const secondaryBtnStyle = {
+    background: isDark ? "#383a40" : "#ffffff",
+    border: isDark ? "1px solid #4e5058" : "1px solid #cbd5e1",
+    color: isDark ? "#f2f3f5" : "#0f172a",
+    fontWeight: 600,
+    padding: "8px 16px",
+    borderRadius: 8,
+    cursor: "pointer",
+  };
+
   return (
     <div className="card di-panel">
-      <div className="di-title">Data Ingestion &amp; Preprocessing Panel</div>
-      <div className="di-sub">
+      <div
+        className="di-title"
+        style={{ color: isDark ? "#f2f3f5" : "#0f172a" }}
+      >
+        Data Ingestion &amp; Preprocessing Panel
+      </div>
+      <div
+        className="di-sub"
+        style={{ color: isDark ? "#b5bac1" : "#64748b" }}
+      >
         Upload municipal tax records, sanitize entries, and prepare data for ML
         model training.
       </div>
@@ -372,9 +394,21 @@ export default function DataIngestionPage({ onVisualize }) {
                 fontSize: 13,
                 fontWeight: 700,
                 cursor: isClickable ? "pointer" : "default",
-                background: isActive ? "#1d4ed8" : "#f8fafc",
-                color: isActive ? "#ffffff" : "#2563eb",
-                border: isActive ? "1px solid #1d4ed8" : "1px solid #bfdbfe",
+                background: isActive
+                  ? "#1d4ed8"
+                  : isDark
+                  ? "#2b2d31"
+                  : "#f8fafc",
+                color: isActive
+                  ? "#ffffff"
+                  : isDark
+                  ? "#60a5fa"
+                  : "#2563eb",
+                border: isActive
+                  ? "1px solid #1d4ed8"
+                  : isDark
+                  ? "1px solid #3f4147"
+                  : "1px solid #bfdbfe",
                 transition: "all 0.15s ease",
               }}
             >
@@ -400,8 +434,8 @@ export default function DataIngestionPage({ onVisualize }) {
 
       <div
         style={{
-          background: "#f8fafc",
-          border: "1px solid #e2e8f0",
+          background: isDark ? "#2b2d31" : "#f8fafc",
+          border: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
           borderRadius: 12,
           padding: "20px 24px",
           marginBottom: 22,
@@ -411,7 +445,7 @@ export default function DataIngestionPage({ onVisualize }) {
           style={{
             fontSize: 15,
             fontWeight: 700,
-            color: "#0f172a",
+            color: isDark ? "#f2f3f5" : "#0f172a",
             marginBottom: 16,
           }}
         >
@@ -430,6 +464,7 @@ export default function DataIngestionPage({ onVisualize }) {
             options={SIZES}
             selected={filters.size}
             isOpen={openFilterGroups.size}
+            isDark={isDark}
             onToggleOpen={() => toggleFilterGroup("size")}
             onToggleOption={(v) => toggle("size", v)}
           />
@@ -439,6 +474,7 @@ export default function DataIngestionPage({ onVisualize }) {
             options={categories}
             selected={filters.category}
             isOpen={openFilterGroups.category}
+            isDark={isDark}
             onToggleOpen={() => toggleFilterGroup("category")}
             onToggleOption={(v) => toggle("category", v)}
           />
@@ -448,6 +484,7 @@ export default function DataIngestionPage({ onVisualize }) {
             options={BARANGAYS}
             selected={filters.barangay}
             isOpen={openFilterGroups.barangay}
+            isDark={isDark}
             onToggleOpen={() => toggleFilterGroup("barangay")}
             onToggleOption={(v) => toggle("barangay", v)}
           />
@@ -458,6 +495,7 @@ export default function DataIngestionPage({ onVisualize }) {
             customLabels={STATUS_LABELS}
             selected={filters.compliance}
             isOpen={openFilterGroups.compliance}
+            isDark={isDark}
             onToggleOpen={() => toggleFilterGroup("compliance")}
             onToggleOption={(v) => toggle("compliance", v)}
           />
@@ -465,7 +503,7 @@ export default function DataIngestionPage({ onVisualize }) {
 
         <div
           style={{
-            borderTop: "1px solid #e2e8f0",
+            borderTop: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
             marginTop: 18,
             paddingTop: 14,
             display: "flex",
@@ -475,7 +513,13 @@ export default function DataIngestionPage({ onVisualize }) {
           }}
         >
           {step === 1 && matches != null && file && (
-            <span className="di-note" style={{ marginRight: "auto" }}>
+            <span
+              className="di-note"
+              style={{
+                marginRight: "auto",
+                color: isDark ? "#b5bac1" : "#64748b",
+              }}
+            >
               {num(matches)} rows match size &amp; category
             </span>
           )}
@@ -491,14 +535,7 @@ export default function DataIngestionPage({ onVisualize }) {
               }
             }}
             disabled={activeCount === 0 && !dirty}
-            style={{
-              background: "#ffffff",
-              border: "1px solid #cbd5e1",
-              color: "#0f172a",
-              fontWeight: 600,
-              padding: "8px 16px",
-              borderRadius: 8,
-            }}
+            style={secondaryBtnStyle}
           >
             Reset filters
           </button>
@@ -561,13 +598,41 @@ export default function DataIngestionPage({ onVisualize }) {
               setDrag(false);
               pick(e.dataTransfer.files?.[0]);
             }}
+            style={{
+              background: isDark
+                ? drag
+                  ? "#35373c"
+                  : "#2b2d31"
+                : drag
+                ? "#eff6ff"
+                : "#f8fafc",
+              border: isDark
+                ? drag
+                  ? "2px dashed #60a5fa"
+                  : "2px dashed #4e5058"
+                : drag
+                ? "2px dashed #2563eb"
+                : "2px dashed #cbd5e1",
+              color: isDark ? "#f2f3f5" : "#0f172a",
+            }}
           >
             {file ? (
               <div className="file-row di-file">
-                <FileSpreadsheet size={28} color="#2563eb" />
+                <FileSpreadsheet
+                  size={28}
+                  color={isDark ? "#60a5fa" : "#2563eb"}
+                />
                 <div className="grow">
-                  <div className="di-fn">{file.name}</div>
-                  <div className="di-fm">
+                  <div
+                    className="di-fn"
+                    style={{ color: isDark ? "#f2f3f5" : "#0f172a" }}
+                  >
+                    {file.name}
+                  </div>
+                  <div
+                    className="di-fm"
+                    style={{ color: isDark ? "#b5bac1" : "#64748b" }}
+                  >
                     {(file.size / 1024).toFixed(0)} KB
                     {busy === "preview"
                       ? " · reading file…"
@@ -581,19 +646,38 @@ export default function DataIngestionPage({ onVisualize }) {
                   className="btn-sm"
                   title="Remove file"
                   onClick={reset}
+                  style={
+                    isDark
+                      ? {
+                          background: "#383a40",
+                          border: "1px solid #4e5058",
+                          color: "#f2f3f5",
+                        }
+                      : undefined
+                  }
                 >
                   <X size={15} />
                 </button>
               </div>
             ) : (
               <div>
-                <UploadCloud size={32} strokeWidth={1.8} color="#2563eb" />
-                <div className="di-drop-t">
+                <UploadCloud
+                  size={32}
+                  strokeWidth={1.8}
+                  color={isDark ? "#60a5fa" : "#2563eb"}
+                />
+                <div
+                  className="di-drop-t"
+                  style={{ color: isDark ? "#f2f3f5" : "#0f172a" }}
+                >
                   {drag
                     ? "Drop your file to upload"
                     : "Upload Municipal Tax Dataset (.CSV or .XLSX)"}
                 </div>
-                <div className="di-note">
+                <div
+                  className="di-note"
+                  style={{ color: isDark ? "#b5bac1" : "#64748b" }}
+                >
                   Drag and drop historical business permit and gross sales tax
                   collections.
                 </div>
@@ -602,7 +686,10 @@ export default function DataIngestionPage({ onVisualize }) {
           </div>
 
           <div className="di-row">
-            <span className="di-note">
+            <span
+              className="di-note"
+              style={{ color: isDark ? "#b5bac1" : "#64748b" }}
+            >
               Only rows matching your filters are processed and saved.
             </span>
             <button
@@ -630,7 +717,18 @@ export default function DataIngestionPage({ onVisualize }) {
           <div style={{ marginBottom: 14 }}>
             <span
               className="badge badge-green"
-              style={{ fontSize: 11.5, padding: "4px 10px", fontWeight: 700 }}
+              style={{
+                fontSize: 11.5,
+                padding: "4px 10px",
+                fontWeight: 700,
+                ...(isDark
+                  ? {
+                      background: "rgba(22, 163, 74, 0.2)",
+                      color: "#4ade80",
+                      border: "1px solid rgba(74, 222, 128, 0.35)",
+                    }
+                  : {}),
+              }}
             >
               {num(s.total)} records
             </span>
@@ -639,16 +737,40 @@ export default function DataIngestionPage({ onVisualize }) {
           <div className="di-stack">
             <div className="grid-3">
               {[
-                ["TOTAL RECORDS", s.total, "#0f172a"],
-                ["FOR RENEWAL (RENEW)", s.renew ?? s.full ?? 0, "#16a34a"],
-                ["NEW BUSINESSES (NEW)", s.new_business ?? s.partial ?? 0, "#2563eb"],
+                [
+                  "TOTAL RECORDS",
+                  s.total,
+                  isDark ? "#f2f3f5" : "#0f172a",
+                ],
+                [
+                  "FOR RENEWAL (RENEW)",
+                  s.renew ?? s.full ?? 0,
+                  isDark ? "#4ade80" : "#16a34a",
+                ],
+                [
+                  "NEW BUSINESSES (NEW)",
+                  s.new_business ?? s.partial ?? 0,
+                  isDark ? "#60a5fa" : "#2563eb",
+                ],
               ].map(([t, v, c]) => (
                 <div
                   key={t}
                   className="metric"
-                  style={{ background: "#f8fafc", borderRadius: 10 }}
+                  style={{
+                    background: isDark ? "#2b2d31" : "#f8fafc",
+                    border: isDark
+                      ? "1px solid #3f4147"
+                      : "1px solid #e2e8f0",
+                    borderRadius: 10,
+                  }}
                 >
-                  <div className="lbl" style={{ fontWeight: 600 }}>
+                  <div
+                    className="lbl"
+                    style={{
+                      fontWeight: 600,
+                      color: isDark ? "#b5bac1" : "#64748b",
+                    }}
+                  >
                     {t}
                   </div>
                   <div
@@ -666,6 +788,7 @@ export default function DataIngestionPage({ onVisualize }) {
                 title="Business Size"
                 data={s.by_size}
                 isOpen={openStatBoxes.size}
+                isDark={isDark}
                 onToggle={() => toggleStatBox("size")}
                 color={(k) => SIZE_COLORS[k] || "#2563eb"}
               />
@@ -673,6 +796,7 @@ export default function DataIngestionPage({ onVisualize }) {
                 title="Business Category"
                 data={s.by_category}
                 isOpen={openStatBoxes.category}
+                isDark={isDark}
                 onToggle={() => toggleStatBox("category")}
                 color={() => "#2563eb"}
               />
@@ -682,6 +806,7 @@ export default function DataIngestionPage({ onVisualize }) {
               title="Barangay"
               data={s.by_barangay}
               isOpen={openStatBoxes.barangay}
+              isDark={isDark}
               onToggle={() => toggleStatBox("barangay")}
               color={() => "#7c3aed"}
               maxHeight={460}
@@ -690,7 +815,15 @@ export default function DataIngestionPage({ onVisualize }) {
             {matrix.length > 0 && (
               <div
                 className="card"
-                style={{ padding: 0, overflow: "hidden", borderRadius: 10 }}
+                style={{
+                  padding: 0,
+                  overflow: "hidden",
+                  borderRadius: 10,
+                  background: isDark ? "#383a40" : "#ffffff",
+                  border: isDark
+                    ? "1px solid #3f4147"
+                    : "1px solid #e2e8f0",
+                }}
               >
                 <button
                   type="button"
@@ -698,25 +831,33 @@ export default function DataIngestionPage({ onVisualize }) {
                   style={{
                     width: "100%",
                     padding: "16px 20px",
-                    background: "#ffffff",
+                    background: isDark ? "#2b2d31" : "#ffffff",
                     border: "none",
                     borderBottom: openStatBoxes.matrix
-                      ? "1px solid #e2e8f0"
+                      ? isDark
+                        ? "1px solid #3f4147"
+                        : "1px solid #e2e8f0"
                       : "none",
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
                     fontSize: 15,
                     fontWeight: 700,
-                    color: "#0f172a",
+                    color: isDark ? "#f2f3f5" : "#0f172a",
                     cursor: "pointer",
                   }}
                 >
                   <span>Businesses per barangay, by size</span>
                   {openStatBoxes.matrix ? (
-                    <ChevronUp size={18} color="#64748b" />
+                    <ChevronUp
+                      size={18}
+                      color={isDark ? "#b5bac1" : "#64748b"}
+                    />
                   ) : (
-                    <ChevronDown size={18} color="#64748b" />
+                    <ChevronDown
+                      size={18}
+                      color={isDark ? "#b5bac1" : "#64748b"}
+                    />
                   )}
                 </button>
 
@@ -766,7 +907,7 @@ export default function DataIngestionPage({ onVisualize }) {
           )}
 
           <div className="di-row di-foot">
-            <button type="button" onClick={reset}>
+            <button type="button" onClick={reset} style={secondaryBtnStyle}>
               <RefreshCw size={14} /> Upload another
             </button>
             <button
@@ -799,11 +940,17 @@ function FilterAccordion({
   customLabels = {},
   selected,
   isOpen,
+  isDark,
   onToggleOpen,
   onToggleOption,
 }) {
   return (
-    <div style={{ borderBottom: "1px solid #e2e8f0", paddingBottom: 10 }}>
+    <div
+      style={{
+        borderBottom: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
+        paddingBottom: 10,
+      }}
+    >
       <button
         type="button"
         onClick={onToggleOpen}
@@ -819,14 +966,20 @@ function FilterAccordion({
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
+          <span
+            style={{
+              fontSize: 14,
+              fontWeight: 700,
+              color: isDark ? "#f2f3f5" : "#0f172a",
+            }}
+          >
             {title}
           </span>
           {selected.length > 0 && (
             <span
               style={{
-                background: "#dbeafe",
-                color: "#1d4ed8",
+                background: isDark ? "rgba(59, 130, 246, 0.22)" : "#dbeafe",
+                color: isDark ? "#93c5fd" : "#1d4ed8",
                 borderRadius: 999,
                 padding: "2px 8px",
                 fontSize: 11,
@@ -838,9 +991,9 @@ function FilterAccordion({
           )}
         </div>
         {isOpen ? (
-          <ChevronUp size={16} color="#64748b" />
+          <ChevronUp size={16} color={isDark ? "#b5bac1" : "#64748b"} />
         ) : (
-          <ChevronDown size={16} color="#64748b" />
+          <ChevronDown size={16} color={isDark ? "#b5bac1" : "#64748b"} />
         )}
       </button>
 
@@ -862,7 +1015,7 @@ function FilterAccordion({
                 alignItems: "center",
                 gap: 6,
                 fontSize: 12,
-                color: "#475569",
+                color: isDark ? "#dbdee1" : "#475569",
                 cursor: "pointer",
                 fontWeight: 500,
               }}
@@ -891,6 +1044,7 @@ function CollapsibleStatBox({
   title,
   data,
   isOpen,
+  isDark,
   onToggle,
   color,
   maxHeight = 240,
@@ -899,7 +1053,13 @@ function CollapsibleStatBox({
   return (
     <div
       className="card"
-      style={{ padding: 0, overflow: "hidden", borderRadius: 10 }}
+      style={{
+        padding: 0,
+        overflow: "hidden",
+        borderRadius: 10,
+        background: isDark ? "#383a40" : "#ffffff",
+        border: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
+      }}
     >
       <button
         type="button"
@@ -907,23 +1067,27 @@ function CollapsibleStatBox({
         style={{
           width: "100%",
           padding: "16px 20px",
-          background: "#ffffff",
+          background: isDark ? "#2b2d31" : "#ffffff",
           border: "none",
-          borderBottom: isOpen ? "1px solid #e2e8f0" : "none",
+          borderBottom: isOpen
+            ? isDark
+              ? "1px solid #3f4147"
+              : "1px solid #e2e8f0"
+            : "none",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
           fontSize: 15,
           fontWeight: 700,
-          color: "#0f172a",
+          color: isDark ? "#f2f3f5" : "#0f172a",
           cursor: "pointer",
         }}
       >
         <span>{title}</span>
         {isOpen ? (
-          <ChevronUp size={18} color="#64748b" />
+          <ChevronUp size={18} color={isDark ? "#b5bac1" : "#64748b"} />
         ) : (
-          <ChevronDown size={18} color="#64748b" />
+          <ChevronDown size={18} color={isDark ? "#b5bac1" : "#64748b"} />
         )}
       </button>
 
@@ -938,7 +1102,14 @@ function CollapsibleStatBox({
             gap: 10,
           }}
         >
-          {entries.length === 0 && <div className="di-note">No data</div>}
+          {entries.length === 0 && (
+            <div
+              className="di-note"
+              style={{ color: isDark ? "#b5bac1" : "#64748b" }}
+            >
+              No data
+            </div>
+          )}
           {entries.map(([k, v]) => (
             <div key={k} className="di-li">
               <span
@@ -947,11 +1118,22 @@ function CollapsibleStatBox({
               />
               <span
                 className="n"
-                style={{ fontSize: 12, fontWeight: 500, color: "#475569" }}
+                style={{
+                  fontSize: 12,
+                  fontWeight: 500,
+                  color: isDark ? "#dbdee1" : "#475569",
+                }}
               >
                 {label(k)}
               </span>
-              <b style={{ fontSize: 12.5, color: "#0f172a" }}>{num(v)}</b>
+              <b
+                style={{
+                  fontSize: 12.5,
+                  color: isDark ? "#f2f3f5" : "#0f172a",
+                }}
+              >
+                {num(v)}
+              </b>
             </div>
           ))}
         </div>

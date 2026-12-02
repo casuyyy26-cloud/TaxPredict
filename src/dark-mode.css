@@ -221,3 +221,42 @@ html[data-theme="dark"] .maplibregl-ctrl-group {
 html[data-theme="dark"] .maplibregl-ctrl-group button {
   filter: invert(1) hue-rotate(180deg);
 }
+
+/* Data Ingestion Dropzone & Status Alerts (Dark Mode) */
+html[data-theme="dark"] .file-drop,
+html[data-theme="dark"] .di-drop {
+  background-color: #2b2d31 !important;
+  border-color: #4e5058 !important;
+  color: #f2f3f5 !important;
+}
+
+html[data-theme="dark"] .file-drop:hover,
+html[data-theme="dark"] .di-drop:hover,
+html[data-theme="dark"] .di-drop.drag {
+  background-color: #35373c !important;
+  border-color: #60a5fa !important;
+}
+
+html[data-theme="dark"] .di-title,
+html[data-theme="dark"] .di-drop-t,
+html[data-theme="dark"] .di-fn {
+  color: #f2f3f5 !important;
+}
+
+html[data-theme="dark"] .di-sub,
+html[data-theme="dark"] .di-note,
+html[data-theme="dark"] .di-fm {
+  color: #b5bac1 !important;
+}
+
+html[data-theme="dark"] .di-err {
+  background-color: #3e292d !important;
+  border-color: #f87171 !important;
+  color: #fca5a5 !important;
+}
+
+html[data-theme="dark"] .di-ok {
+  background-color: #1f362d !important;
+  border-color: #4ade80 !important;
+  color: #86efac !important;
+}
