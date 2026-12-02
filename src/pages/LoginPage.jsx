@@ -1,42 +1,50 @@
 import { useState } from 'react';
-import { ShieldCheck, UserCheck, Eye, BarChart2 } from 'lucide-react';
+import { ShieldCheck, FileText, Eye } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 export default function LoginPage() {
-  const { loginWithCredentials, enterViewerMode } = useApp();
-  const [tab, setTab] = useState('head_of_office');
-  const [user, setUser] = useState('');
-  const [pass, setPass] = useState('');
+  const { loginUser, enterViewerMode } = useApp();
+  const [tab, setTab] = useState('personnel');
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleTabChange = (nextTab) => {
-    setTab(nextTab);
-    setError('');
-  };
-
-  const handleCredentialLogin = async (e) => {
+  async function handleStaffLogin(e) {
     e.preventDefault();
     setError('');
 
-    if (!user.trim() || !pass) {
-      setError('Please enter your username/email and password.');
+    if (!identifier.trim() || !password) {
+      setError('Please enter your Employee ID / Email and password.');
       return;
     }
 
     setLoading(true);
     try {
-      await loginWithCredentials({
-        username: user.trim(),
-        password: pass,
-        portal: tab,
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: identifier.trim(),
+          password,
+          role: tab,
+        }),
       });
-    } catch (err) {
-      setError(err.message || 'Sign in failed. Please check your credentials.');
+      const data = await res.json();
+
+      if (!res.ok || data.status !== 'success') {
+        setError(data.message || 'Sign-in failed. Please verify your credentials.');
+        setLoading(false);
+        return;
+      }
+
+      loginUser(data.user);
+    } catch {
+      setError('Unable to connect to the authentication service. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', background: '#f0f4f8' }}>
@@ -54,7 +62,7 @@ export default function LoginPage() {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 48 }}>
           <div style={{ background: 'rgba(255,255,255,.15)', borderRadius: 12, padding: 10 }}>
-            <BarChart2 size={28} />
+            <Eye size={28} />
           </div>
           <div>
             <div style={{ fontSize: 22, fontWeight: 700 }}>TaxPredict</div>
@@ -64,9 +72,9 @@ export default function LoginPage() {
         <h1 style={{ fontSize: 32, fontWeight: 700, lineHeight: 1.25, marginBottom: 16 }}>
           Business Tax Portal
         </h1>
-        <p style={{ fontSize: 15, opacity: 0.85, lineHeight: 1.6, marginBottom: 48, maxWidth: 400 }}>
-          AI-powered business tax revenue forecasting, barangay spatial tax gap analytics,
-          and public fiscal transparency for the City of Cabuyao.
+        <p style={{ fontSize: 15, opacity: 0.8, lineHeight: 1.6, marginBottom: 48, maxWidth: 380 }}>
+          AI-powered business permit analytics, tax compliance tracking,
+          and revenue forecasting for the Local Government Unit.
         </p>
       </div>
 
@@ -83,10 +91,10 @@ export default function LoginPage() {
       >
         <div style={{ marginBottom: 28 }}>
           <h2 style={{ fontSize: 24, fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>Sign in</h2>
-          <p style={{ fontSize: 14, color: '#64748b' }}>Select your access role to continue</p>
+          <p style={{ fontSize: 14, color: '#64748b' }}>Select your portal to continue</p>
         </div>
 
-        {/* Role toggle */}
+        {/* Portal toggle */}
         <div
           style={{
             display: 'grid',
@@ -95,18 +103,21 @@ export default function LoginPage() {
             background: '#f1f5f9',
             borderRadius: 10,
             padding: 4,
-            marginBottom: 28,
+            marginBottom: 24,
           }}
         >
           {[
-            { id: 'head_of_office', label: 'Head of Office', icon: ShieldCheck },
-            { id: 'personnel', label: 'Personnel', icon: UserCheck },
+            { id: 'personnel', label: 'Personnel', icon: ShieldCheck },
+            { id: 'head_of_office', label: 'Head of Office', icon: FileText },
             { id: 'viewer', label: 'Viewer', icon: Eye },
           ].map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
-              onClick={() => handleTabChange(id)}
+              onClick={() => {
+                setTab(id);
+                setError('');
+              }}
               style={{
                 border: 'none',
                 borderRadius: 8,
@@ -130,135 +141,92 @@ export default function LoginPage() {
           ))}
         </div>
 
-        {/* Head of Office Login */}
-        {tab === 'head_of_office' && (
-          <form onSubmit={handleCredentialLogin}>
-            <div className="form-full">
-              <div className="form-label">Head of Office Username or Email</div>
-              <input
-                type="text"
-                placeholder="e.g. bplo.head"
-                value={user}
-                onChange={(e) => setUser(e.target.value)}
-                disabled={loading}
-              />
-            </div>
-            <div className="form-full">
-              <div className="form-label">Password</div>
-              <input
-                type="password"
-                placeholder="••••••••"
-                value={pass}
-                onChange={(e) => setPass(e.target.value)}
-                disabled={loading}
-              />
-            </div>
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={loading}
-              style={{ width: '100%', justifyContent: 'center', padding: 11 }}
-            >
-              {loading ? 'Signing in...' : 'Sign in as Head of Office'}
-            </button>
-          </form>
-        )}
-
-        {/* Personnel Login */}
-        {tab === 'personnel' && (
-          <form onSubmit={handleCredentialLogin}>
-            <div className="form-full">
-              <div className="form-label">Personnel Username or Email</div>
-              <input
-                type="text"
-                placeholder="e.g. BPLO-2026-001"
-                value={user}
-                onChange={(e) => setUser(e.target.value)}
-                disabled={loading}
-              />
-            </div>
-            <div className="form-full">
-              <div className="form-label">Password</div>
-              <input
-                type="password"
-                placeholder="••••••••"
-                value={pass}
-                onChange={(e) => setPass(e.target.value)}
-                disabled={loading}
-              />
-            </div>
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={loading}
-              style={{ width: '100%', justifyContent: 'center', padding: 11 }}
-            >
-              {loading ? 'Signing in...' : 'Sign in as Personnel'}
-            </button>
-          </form>
-        )}
-
-        {/* Passwordless Read-Only Viewer Portal */}
-        {tab === 'viewer' && (
-          <div>
-            <div
-              style={{
-                padding: 16,
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: 10,
-                marginBottom: 18,
-              }}
-            >
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>
-                Public Fiscal Transparency Access
-              </div>
-              <p style={{ fontSize: 12.5, color: '#475569', lineHeight: 1.55, margin: 0 }}>
-                No account or password is required. Enter in <strong>read-only mode</strong> to view
-                Revenue Analytics, District Performance, Cabuyao Heatmap, and Export Reports.
-              </p>
-            </div>
-            <button
-              type="button"
-              className="btn-primary"
-              style={{ width: '100%', justifyContent: 'center', padding: 11 }}
-              onClick={enterViewerMode}
-            >
-              Continue as Public Viewer →
-            </button>
-          </div>
-        )}
-
         {error && (
           <div
             style={{
-              marginTop: 16,
+              marginBottom: 16,
               padding: '10px 12px',
+              borderRadius: 8,
               background: '#fef2f2',
               border: '1px solid #fecaca',
-              borderRadius: 8,
-              fontSize: 12.5,
-              color: '#dc2626',
+              color: '#b91c1c',
+              fontSize: 13,
             }}
           >
             {error}
           </div>
         )}
 
-        <div
-          style={{
-            marginTop: 20,
-            padding: 12,
-            background: '#f8fafc',
-            borderRadius: 8,
-            fontSize: 12,
-            color: '#64748b',
-            textAlign: 'center',
-            border: '1px solid #e2e8f0',
-          }}
-        >
-          Role-based access: Head of Office · Authorized Personnel · Read-Only Viewer
-        </div>
+        {/* Personnel & Head of Office login forms */}
+        {(tab === 'personnel' || tab === 'head_of_office') && (
+          <form onSubmit={handleStaffLogin}>
+            <div className="form-full">
+              <div className="form-label">
+                {tab === 'head_of_office' ? 'Head of Office ID / Email' : 'Personnel ID / Email'}
+              </div>
+              <input
+                type="text"
+                placeholder={tab === 'head_of_office' ? 'e.g. ADM-2026-001' : 'e.g. BPLO-2024-001'}
+                value={identifier}
+                onChange={e => setIdentifier(e.target.value)}
+              />
+            </div>
+            <div className="form-full">
+              <div className="form-label">Password</div>
+              <input
+                type="password"
+                placeholder="••••••••"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="btn-primary"
+              style={{ width: '100%', justifyContent: 'center', padding: 11 }}
+            >
+              {loading
+                ? 'Signing in...'
+                : tab === 'head_of_office'
+                ? 'Sign in as Head of Office'
+                : 'Sign in as Personnel'}
+            </button>
+          </form>
+        )}
+
+        {/* Passwordless Direct Read-Only Viewer Access */}
+        {tab === 'viewer' && (
+          <div>
+            <div
+              style={{
+                padding: 16,
+                background: '#f8fafc',
+                borderRadius: 10,
+                border: '1px solid #e2e8f0',
+                fontSize: 13.5,
+                color: '#334155',
+                lineHeight: 1.55,
+                marginBottom: 18,
+              }}
+            >
+              <strong>Public Transparency Access</strong>
+              <p style={{ margin: '6px 0 0', color: '#64748b' }}>
+                No account or password is required. Viewers have direct read-only access to
+                Revenue Analytics, District Performance, and the Cabuyao Heatmap.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ width: '100%', justifyContent: 'center', padding: 12 }}
+              onClick={enterViewerMode}
+            >
+              Continue as Viewer (Read-Only) →
+            </button>
+          </div>
+        )}
+
         <div style={{ marginTop: 28, fontSize: 12, color: '#94a3b8', textAlign: 'center' }}>
           Business Permit &amp; Licensing Office · City of Cabuyao
         </div>
