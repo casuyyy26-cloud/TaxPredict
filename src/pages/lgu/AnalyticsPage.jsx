@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
+import { ChevronDown } from "lucide-react";
 import { useApp } from "../../context/AppContext";
-import { useTheme, ThemeToggleButton } from "../../context/ThemeContext";
+import { useTheme } from "../../context/ThemeContext";
 
 import {
   LineChart,
@@ -130,6 +131,114 @@ function CustomPieTooltip({ active, payload, year, quarter, isDark }) {
       <div style={{ color: mutedTextColor }}>
         Records Evaluated : {slice.count.toLocaleString("en-PH")}
       </div>
+    </div>
+  );
+}
+
+function ChartDropdownCard({ title, subtitle, defaultOpen = false, children }) {
+  const [open, setOpen] = useState(defaultOpen);
+  const [hovered, setHovered] = useState(false);
+  const { isDark } = useTheme();
+
+  return (
+    <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        background: isDark ? "#383a40" : "#ffffff",
+        border: `1px solid ${
+          hovered
+            ? isDark
+              ? "#5865f2"
+              : "#60a5fa"
+            : isDark
+            ? "#3f4147"
+            : "#e2e8f0"
+        }`,
+        borderRadius: 12,
+        marginBottom: 16,
+        overflow: "hidden",
+        transition: "border-color 0.18s ease, box-shadow 0.18s ease",
+        boxShadow: hovered
+          ? isDark
+            ? "0 4px 14px rgba(0, 0, 0, 0.28)"
+            : "0 4px 14px rgba(37, 99, 235, 0.08)"
+          : "none",
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        style={{
+          width: "100%",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          padding: "16px 20px",
+          background: "transparent",
+          border: "none",
+          cursor: "pointer",
+          textAlign: "left",
+        }}
+      >
+        <div>
+          <div
+            style={{
+              fontSize: 15,
+              fontWeight: 700,
+              color: isDark ? "#f2f3f5" : "#0f172a",
+            }}
+          >
+            {title}
+          </div>
+          {subtitle && (
+            <div
+              style={{
+                fontSize: 12.5,
+                color: isDark ? "#b5bac1" : "#64748b",
+                marginTop: 2,
+                fontWeight: 500,
+              }}
+            >
+              {subtitle}
+            </div>
+          )}
+        </div>
+
+        <div
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            fontSize: 12,
+            fontWeight: 600,
+            color: isDark ? "#b5bac1" : "#64748b",
+            flexShrink: 0,
+          }}
+        >
+          <span>{open ? "Hide chart" : "Show chart"}</span>
+          <ChevronDown
+            size={18}
+            style={{
+              transform: open ? "rotate(180deg)" : "rotate(0deg)",
+              transition: "transform 0.2s ease",
+            }}
+          />
+        </div>
+      </button>
+
+      {open && (
+        <div
+          style={{
+            padding: "16px 20px 20px",
+            borderTop: isDark ? "1px solid #3f4147" : "1px solid #f1f5f9",
+          }}
+        >
+          {children}
+        </div>
+      )}
     </div>
   );
 }
@@ -524,7 +633,7 @@ export default function AnalyticsPage() {
         `}
       </style>
 
-      {/* FILTERS + THEME TOGGLE */}
+      {/* FILTERS (SINGLE THEME BUTTON REMAINS IN GLOBAL TOPBAR) */}
       <div
         style={{
           display: "flex",
@@ -614,8 +723,6 @@ export default function AnalyticsPage() {
             );
           })}
         </div>
-
-        <ThemeToggleButton style={{ marginLeft: "auto" }} />
       </div>
 
       {/* ERROR */}
@@ -827,27 +934,15 @@ export default function AnalyticsPage() {
           </div>
 
           {/* =================================================================
-              YEARLY SUMMARY VIEW ("All") — ALL 4 CHARTS
+              YEARLY SUMMARY VIEW ("All") — COLLAPSIBLE DROPDOWN CHARTS
           ================================================================= */}
           {quarter === "SUMMARY" && (
             <>
               {/* CHART 1: QUARTERLY LINE GRAPH FOR SELECTED YEAR */}
-              <div className="card" style={{ marginBottom: 20 }}>
-                <div style={{ marginBottom: 14 }}>
-                  <div className="section-title" style={{ marginBottom: 2 }}>
-                    Business Tax Revenue — Actual vs Forecast (₱M) — {year}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      color: subtitleColor,
-                      fontWeight: 500,
-                    }}
-                  >
-                    Quarterly revenue performance for {year}
-                  </div>
-                </div>
-
+              <ChartDropdownCard
+                title={`Business Tax Revenue — Actual vs Forecast (₱M) — ${year}`}
+                subtitle={`Quarterly revenue performance for ${year}`}
+              >
                 <ResponsiveContainer width="100%" height={300}>
                   <LineChart data={selectedYearRevenueTrend}>
                     <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
@@ -903,25 +998,13 @@ export default function AnalyticsPage() {
                     />
                   </LineChart>
                 </ResponsiveContainer>
-              </div>
+              </ChartDropdownCard>
 
               {/* CHART 2: TAX GAP VS ACTUAL COLLECTED BY BUSINESS SIZE */}
-              <div className="card" style={{ marginBottom: 20 }}>
-                <div style={{ marginBottom: 14 }}>
-                  <div className="section-title" style={{ marginBottom: 2 }}>
-                    Tax Gap vs Actual Collected by Business Size (₱M) — {year}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      color: subtitleColor,
-                      fontWeight: 500,
-                    }}
-                  >
-                    Annual totals for {year}
-                  </div>
-                </div>
-
+              <ChartDropdownCard
+                title={`Tax Gap vs Actual Collected by Business Size (₱M) — ${year}`}
+                subtitle={`Annual totals for ${year}`}
+              >
                 {taxGapBySize.length === 0 ? (
                   <div
                     style={{
@@ -976,25 +1059,13 @@ export default function AnalyticsPage() {
                     </BarChart>
                   </ResponsiveContainer>
                 )}
-              </div>
+              </ChartDropdownCard>
 
               {/* CHART 3: FORECAST VS ACTUAL REVENUE BY BUSINESS SIZE */}
-              <div className="card" style={{ marginBottom: 20 }}>
-                <div style={{ marginBottom: 14 }}>
-                  <div className="section-title" style={{ marginBottom: 2 }}>
-                    Forecast vs Actual Revenue by Business Size (₱M) — {year}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      color: subtitleColor,
-                      fontWeight: 500,
-                    }}
-                  >
-                    Projected vs collected revenue per business tier for {year}
-                  </div>
-                </div>
-
+              <ChartDropdownCard
+                title={`Forecast vs Actual Revenue by Business Size (₱M) — ${year}`}
+                subtitle={`Projected vs collected revenue per business tier for ${year}`}
+              >
                 {taxGapBySize.length === 0 ? (
                   <div
                     style={{
@@ -1049,25 +1120,13 @@ export default function AnalyticsPage() {
                     </BarChart>
                   </ResponsiveContainer>
                 )}
-              </div>
+              </ChartDropdownCard>
 
               {/* CHART 4: ANNUAL ACTUAL REVENUE SHARE BY BUSINESS SIZE (PIE) */}
-              <div className="card" style={{ marginBottom: 20 }}>
-                <div style={{ marginBottom: 14 }}>
-                  <div className="section-title" style={{ marginBottom: 2 }}>
-                    Actual Revenue by Business Size — {year}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      color: subtitleColor,
-                      fontWeight: 500,
-                    }}
-                  >
-                    Share of annual collected revenue for {year}
-                  </div>
-                </div>
-
+              <ChartDropdownCard
+                title={`Actual Revenue by Business Size — ${year}`}
+                subtitle={`Share of annual collected revenue for ${year}`}
+              >
                 {revenueBySize.length === 0 ? (
                   <div
                     style={{
@@ -1126,12 +1185,12 @@ export default function AnalyticsPage() {
                     </PieChart>
                   </ResponsiveContainer>
                 )}
-              </div>
+              </ChartDropdownCard>
             </>
           )}
 
           {/* =================================================================
-              QUARTER VIEW (Q1 - Q4)
+              QUARTER VIEW (Q1 - Q4) — COLLAPSIBLE DROPDOWN CHARTS
           ================================================================= */}
           {quarter !== "SUMMARY" && (
             <>
@@ -1146,22 +1205,10 @@ export default function AnalyticsPage() {
                 Revenue Analysis — {quarter} {year}
               </div>
 
-              <div className="card" style={{ marginBottom: 20 }}>
-                <div style={{ marginBottom: 14 }}>
-                  <div className="section-title" style={{ marginBottom: 2 }}>
-                    {quarter} Revenue — Actual vs Forecast (₱M) — {year}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      color: subtitleColor,
-                      fontWeight: 500,
-                    }}
-                  >
-                    Quarterly revenue comparison for {quarter} {year}
-                  </div>
-                </div>
-
+              <ChartDropdownCard
+                title={`${quarter} Revenue — Actual vs Forecast (₱M) — ${year}`}
+                subtitle={`Quarterly revenue comparison for ${quarter} ${year}`}
+              >
                 <ResponsiveContainer width="100%" height={300}>
                   <BarChart
                     data={[
@@ -1212,25 +1259,12 @@ export default function AnalyticsPage() {
                     />
                   </BarChart>
                 </ResponsiveContainer>
-              </div>
+              </ChartDropdownCard>
 
-              <div className="card" style={{ marginBottom: 20 }}>
-                <div style={{ marginBottom: 14 }}>
-                  <div className="section-title" style={{ marginBottom: 2 }}>
-                    Tax Gap vs Actual Collected by Business Size (₱M) — {quarter}{" "}
-                    {year}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      color: subtitleColor,
-                      fontWeight: 500,
-                    }}
-                  >
-                    Business-size breakdown for {quarter} {year}
-                  </div>
-                </div>
-
+              <ChartDropdownCard
+                title={`Tax Gap vs Actual Collected by Business Size (₱M) — ${quarter} ${year}`}
+                subtitle={`Business-size breakdown for ${quarter} ${year}`}
+              >
                 {taxGapBySize.length === 0 ? (
                   <div
                     style={{
@@ -1287,24 +1321,12 @@ export default function AnalyticsPage() {
                     </BarChart>
                   </ResponsiveContainer>
                 )}
-              </div>
+              </ChartDropdownCard>
 
-              <div className="card" style={{ marginBottom: 20 }}>
-                <div style={{ marginBottom: 14 }}>
-                  <div className="section-title" style={{ marginBottom: 2 }}>
-                    {quarter} Actual Revenue by Business Size — {year}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      color: subtitleColor,
-                      fontWeight: 500,
-                    }}
-                  >
-                    Share of actual collected revenue for {quarter} {year}
-                  </div>
-                </div>
-
+              <ChartDropdownCard
+                title={`${quarter} Actual Revenue by Business Size — ${year}`}
+                subtitle={`Share of actual collected revenue for ${quarter} ${year}`}
+              >
                 {revenueBySize.length === 0 ? (
                   <div
                     style={{
@@ -1363,7 +1385,7 @@ export default function AnalyticsPage() {
                     </PieChart>
                   </ResponsiveContainer>
                 )}
-              </div>
+              </ChartDropdownCard>
             </>
           )}
         </>
