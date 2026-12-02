@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { useApp } from "../../context/AppContext";
+import { useTheme, ThemeToggleButton } from "../../context/ThemeContext";
 
 import {
   LineChart,
@@ -19,57 +20,57 @@ import {
 
 const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
 
+const PROD_API_URL = "https://tax-predict.vercel.app";
 const API_URL =
-  import.meta.env.VITE_API_URL ||
-  (import.meta.env.DEV ? "http://localhost:5000" : "");
-
-/* ==========================================================================
-   COLORS
-
-   Actual Revenue  = Green
-   Forecast Revenue = Blue
-   Tax Gap = Red
-   Business Size / secondary = Light Orange
-============================================================================ */
+  (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) ||
+  process.env.REACT_APP_API_URL ||
+  (typeof window !== "undefined" && window.location.hostname !== "localhost"
+    ? ""
+    : "http://localhost:5000");
 
 const COLORS = {
-  actual: "#15803d",
-  actualBorder: "#15803d",
+  actual: "#4ade80",
+  actualBorder: "#16a34a",
 
-  forecast: "#1d4ed8",
-  forecastBorder: "#1d4ed8",
+  forecast: "#60a5fa",
+  forecastBorder: "#2563eb",
 
-  // Tax Gap is RED
-  taxGap: "#dc2626",
+  taxGap: "#f87171",
   taxGapBorder: "#dc2626",
 
-  // Lighter orange for business-size visualization
-  businessSize: "#f59e0b",
+  businessSize: "#fbbf24",
   businessSizeBorder: "#d97706",
 
-  highRisk: "#b91c1c",
+  highRisk: "#ef4444",
 };
 
 const PIE_COLORS = [
-  "#ffd700", // Golden Yellow (slightly darker than pure yellow)
-  "#8b5e3c", // Brown
-  "#6d28d9", // Purple
-  "#f97316", // Orange
+  "#fde047", // Pastel Yellow (MICRO)
+  "#5eead4", // Pastel Blue-Green (SMALL)
+  "#60a5fa", // Pastel Sky Blue (MEDIUM)
+  "#fdba74", // Pastel Peach Orange (LARGE)
 ];
 
 const PIE_BORDER_COLORS = [
-  "#b8860b", // Dark Goldenrod border
-  "#5c4033", // Deep Brown border
-  "#4c1d95", // Deep Violet border
-  "#c2410c", // Burnt Orange border
+  "#ca8a04",
+  "#0d9488",
+  "#2563eb",
+  "#ea580c",
 ];
 
+const PIE_TEXT_LIGHT = [
+  "#a16207",
+  "#0f766e",
+  "#1d4ed8",
+  "#c2410c",
+];
 
-
-
-/* ==========================================================================
-   HELPERS
-============================================================================ */
+const PIE_TEXT_DARK = [
+  "#fde047",
+  "#5eead4",
+  "#93c5fd",
+  "#fdba74",
+];
 
 const toNumber = (value) => {
   const number = Number(value);
@@ -80,15 +81,62 @@ const formatMillion = (value) => {
   return `₱${toNumber(value).toFixed(1)}M`;
 };
 
-/* ==========================================================================
-   COMPONENT
-============================================================================ */
+function CustomPieTooltip({ active, payload, year, quarter, isDark }) {
+  if (!active || !payload || payload.length === 0) return null;
+
+  const slice = payload[0]?.payload;
+  if (!slice) return null;
+
+  const periodLabel = quarter === "SUMMARY" ? `${year}` : `${quarter} ${year}`;
+  const headerColor = isDark ? "#f2f3f5" : "#0f172a";
+  const mutedTextColor = isDark ? "#dbdee1" : "#334155";
+
+  return (
+    <div
+      style={{
+        backgroundColor: isDark ? "#1e1f22" : "#ffffff",
+        border: isDark ? "1px solid #3f4147" : "1px solid #cccccc",
+        padding: "10px 12px",
+        fontFamily: "Inter, Arial, sans-serif",
+        fontSize: 13,
+        lineHeight: 1.65,
+      }}
+    >
+      <div
+        style={{
+          fontWeight: 800,
+          color: headerColor,
+          marginBottom: 4,
+        }}
+      >
+        {slice.name} — {periodLabel}
+      </div>
+
+      <div style={{ color: isDark ? "#4ade80" : "#15803d" }}>
+        Actual Collected : {formatMillion(slice.collected)}
+      </div>
+      <div style={{ color: isDark ? "#60a5fa" : "#1d4ed8" }}>
+        Forecast Revenue : {formatMillion(slice.forecast)}
+      </div>
+      <div style={{ color: isDark ? "#f87171" : "#dc2626" }}>
+        Actual Tax Gap : {formatMillion(slice.gap)}
+      </div>
+      <div style={{ color: isDark ? "#2dd4bf" : "#0d9488" }}>
+        Revenue Share : {slice.share}%
+      </div>
+      <div style={{ color: mutedTextColor }}>
+        Collection Rate : {slice.collectionRate}%
+      </div>
+      <div style={{ color: mutedTextColor }}>
+        Records Evaluated : {slice.count.toLocaleString("en-PH")}
+      </div>
+    </div>
+  );
+}
 
 export default function AnalyticsPage() {
   const { getAuthHeaders } = useApp();
-  /* ==========================================================================
-     STATE
-  ========================================================================== */
+  const { isDark } = useTheme();
 
   const [predictions, setPredictions] = useState([]);
   const [years, setYears] = useState([]);
@@ -96,27 +144,73 @@ export default function AnalyticsPage() {
   const [quarter, setQuarter] = useState("SUMMARY");
 
   const [loadingYears, setLoadingYears] = useState(true);
-  const [loadingPredictions, setLoadingPredictions] =
-    useState(true);
-
+  const [loadingPredictions, setLoadingPredictions] = useState(true);
   const [error, setError] = useState(null);
 
-  /* ==========================================================================
-     FETCH YEARS + PREDICTIONS AT THE SAME TIME
-
-     Previously:
-       1. Fetch businesses
-       2. Wait
-       3. Fetch predictions
-
-     Now:
-       Fetch both simultaneously.
-
-     This should reduce the initial loading time.
-  ========================================================================== */
+  /* Discord Charcoal Grid, Axis & Tooltip Styles */
+  const gridStroke = isDark ? "#3f4147" : "#cbd5e1";
+  const axisStroke = isDark ? "#949ba4" : "#64748b";
+  const axisTickStyle = {
+    fill: isDark ? "#dbdee1" : "#334155",
+    fontSize: 12,
+    fontWeight: 600,
+  };
+  const yAxisLabel = {
+    value: "₱ Million",
+    angle: -90,
+    position: "insideLeft",
+    fill: isDark ? "#dbdee1" : "#334155",
+    style: {
+      fontSize: 12,
+      fontWeight: 600,
+    },
+  };
+  const legendStyle = {
+    paddingTop: 8,
+    fontSize: 13,
+    fontWeight: 600,
+    color: isDark ? "#f2f3f5" : "#1e293b",
+  };
+  const tooltipContentStyle = {
+    backgroundColor: isDark ? "#1e1f22" : "#ffffff",
+    border: isDark ? "1px solid #3f4147" : "1px solid #cccccc",
+    borderRadius: 0,
+    boxShadow: "none",
+    padding: "10px 12px",
+    fontSize: 13,
+  };
+  const tooltipLabelStyle = {
+    fontWeight: 800,
+    color: isDark ? "#f2f3f5" : "#0f172a",
+    marginBottom: 4,
+  };
+  const subtitleColor = isDark ? "#b5bac1" : "#64748b";
 
   useEffect(() => {
     const controller = new AbortController();
+
+    const fetchJsonWithFallback = async (path) => {
+      const headers = getAuthHeaders();
+      try {
+        const res = await fetch(`${API_URL}${path}`, {
+          signal: controller.signal,
+          headers,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.json();
+      } catch (err) {
+        if (err.name === "AbortError") throw err;
+        if (API_URL.includes("localhost")) {
+          const fallbackRes = await fetch(`${PROD_API_URL}${path}`, {
+            signal: controller.signal,
+            headers,
+          });
+          if (!fallbackRes.ok) throw new Error(`HTTP ${fallbackRes.status}`);
+          return await fallbackRes.json();
+        }
+        throw err;
+      }
+    };
 
     const fetchAnalyticsData = async () => {
       setLoadingYears(true);
@@ -124,40 +218,47 @@ export default function AnalyticsPage() {
       setError(null);
 
       try {
-        const [businessesResponse, predictionsResponse] =
-          await Promise.all([
-            fetch(`${API_URL}/api/businesses`, {
-              signal: controller.signal,
-              headers: getAuthHeaders(),
-            }),
+        const [businessesResult, predictionsResult] = await Promise.allSettled([
+          fetchJsonWithFallback("/api/businesses"),
+          fetchJsonWithFallback("/api/predictions?page=1&limit=10000"),
+        ]);
 
-            fetch(
-              `${API_URL}/api/predictions?page=1&limit=10000`,
-              {
-                signal: controller.signal,
-                headers: getAuthHeaders(),
-              }
-            ),
-          ]);
-
-        /* ------------------------------------------------------------------
-           BUSINESSES / YEARS
-        ------------------------------------------------------------------ */
-
-        if (!businessesResponse.ok) {
-          throw new Error(
-            `Years request failed: ${businessesResponse.status}`
-          );
+        if (
+          predictionsResult.status === "rejected" &&
+          predictionsResult.reason?.name === "AbortError"
+        ) {
+          return;
         }
 
-        const businessesData =
-          await businessesResponse.json();
+        const predictionRows =
+          predictionsResult.status === "fulfilled"
+            ? predictionsResult.value?.rows ||
+              predictionsResult.value?.predictions ||
+              []
+            : [];
+
+        const businessRows =
+          businessesResult.status === "fulfilled"
+            ? businessesResult.value?.rows || []
+            : [];
+
+        if (
+          predictionsResult.status === "rejected" &&
+          businessesResult.status === "rejected"
+        ) {
+          throw predictionsResult.reason;
+        }
+
+        setPredictions(predictionRows);
+
+        const combinedYearSource =
+          businessRows.length > 0 ? businessRows : predictionRows;
 
         const uniqueYears = [
           ...new Set(
-            (businessesData.rows || [])
+            combinedYearSource
               .map((row) => Number(row.year))
-              .filter((value) => !Number.isNaN(value))
+              .filter((value) => !Number.isNaN(value) && value > 0)
           ),
         ].sort((a, b) => b - a);
 
@@ -165,43 +266,16 @@ export default function AnalyticsPage() {
 
         if (uniqueYears.length > 0) {
           setYear((currentYear) => {
-            // Keep the currently selected year if it still exists.
-            if (
-              currentYear &&
-              uniqueYears.includes(Number(currentYear))
-            ) {
+            if (currentYear && uniqueYears.includes(Number(currentYear))) {
               return Number(currentYear);
             }
-
             return uniqueYears[0];
           });
         }
-
-        /* ------------------------------------------------------------------
-           PREDICTIONS
-        ------------------------------------------------------------------ */
-
-        if (!predictionsResponse.ok) {
-          throw new Error(
-            `Predictions request failed: ${predictionsResponse.status}`
-          );
-        }
-
-        const predictionsData =
-          await predictionsResponse.json();
-
-        setPredictions(predictionsData.rows || []);
       } catch (err) {
         if (err.name !== "AbortError") {
-          console.error(
-            "Analytics fetch error:",
-            err
-          );
-
-          setError(
-            "Could not load analytics data."
-          );
-
+          console.error("Analytics fetch error:", err);
+          setError("Could not load analytics data.");
           setPredictions([]);
         }
       } finally {
@@ -215,20 +289,11 @@ export default function AnalyticsPage() {
     return () => controller.abort();
   }, []);
 
-  /* ==========================================================================
-     YEAR DATA
-  ========================================================================== */
-
   const yearPredictions = useMemo(() => {
     return predictions.filter(
-      (prediction) =>
-        Number(prediction.year) === Number(year)
+      (prediction) => Number(prediction.year) === Number(year)
     );
   }, [predictions, year]);
-
-  /* ==========================================================================
-     ACTIVE DATA
-  ========================================================================== */
 
   const activePredictions = useMemo(() => {
     if (quarter === "SUMMARY") {
@@ -236,177 +301,174 @@ export default function AnalyticsPage() {
     }
 
     return yearPredictions.filter(
-      (prediction) =>
-        prediction.quarter === quarter
+      (prediction) => prediction.quarter === quarter
     );
   }, [yearPredictions, quarter]);
 
-  /* ==========================================================================
-     ACTUAL REVENUE
-  ========================================================================== */
-
   const actualRevenue = useMemo(() => {
     return activePredictions.reduce(
-      (total, prediction) =>
-        total +
-        toNumber(
-          prediction.actual_collected
-        ),
+      (total, prediction) => total + toNumber(prediction.actual_collected),
       0
     );
   }, [activePredictions]);
-
-  /* ==========================================================================
-     FORECAST REVENUE
-  ========================================================================== */
 
   const forecastRevenue = useMemo(() => {
     return activePredictions.reduce(
-      (total, prediction) =>
-        total +
-        toNumber(
-          prediction.forecasted_revenue
-        ),
+      (total, prediction) => total + toNumber(prediction.forecasted_revenue),
       0
     );
   }, [activePredictions]);
-
-  /* ==========================================================================
-     TOTAL TAX GAP
-  ========================================================================== */
 
   const totalGap = useMemo(() => {
     return activePredictions.reduce(
-      (total, prediction) =>
-        total +
-        toNumber(
-          prediction.actual_tax_gap
-        ),
+      (total, prediction) => total + toNumber(prediction.actual_tax_gap),
       0
     );
   }, [activePredictions]);
 
-  /* ==========================================================================
-     BUSINESS SIZE BREAKDOWN
-  ========================================================================== */
-
   const taxGapBySize = useMemo(() => {
+    const sizeOrder = ["MICRO", "SMALL", "MEDIUM", "LARGE"];
     const result = {};
 
-    activePredictions.forEach(
-      (prediction) => {
-        const size =
-          prediction.business_size ||
-          "Unknown";
+    activePredictions.forEach((prediction) => {
+      const size = (prediction.business_size || "Unknown").toUpperCase();
 
-        if (!result[size]) {
-          result[size] = {
-            size,
-            gap: 0,
-            collected: 0,
-            forecast: 0,
-          };
-        }
-
-        result[size].gap +=
-          toNumber(
-            prediction.actual_tax_gap
-          ) / 1_000_000;
-
-        result[size].collected +=
-          toNumber(
-            prediction.actual_collected
-          ) / 1_000_000;
-
-        result[size].forecast +=
-          toNumber(
-            prediction.forecasted_revenue
-          ) / 1_000_000;
+      if (!result[size]) {
+        result[size] = {
+          size,
+          gap: 0,
+          collected: 0,
+          forecast: 0,
+          count: 0,
+        };
       }
-    );
 
-    return Object.values(result);
+      result[size].gap += toNumber(prediction.actual_tax_gap) / 1_000_000;
+      result[size].collected +=
+        toNumber(prediction.actual_collected) / 1_000_000;
+      result[size].forecast +=
+        toNumber(prediction.forecasted_revenue) / 1_000_000;
+      result[size].count += 1;
+    });
+
+    return Object.values(result).sort((a, b) => {
+      const idxA = sizeOrder.indexOf(a.size);
+      const idxB = sizeOrder.indexOf(b.size);
+      if (idxA === -1 && idxB === -1) return a.size.localeCompare(b.size);
+      if (idxA === -1) return 1;
+      if (idxB === -1) return -1;
+      return idxA - idxB;
+    });
   }, [activePredictions]);
 
-  /* ==========================================================================
-     HIGH RISK
-  ========================================================================== */
+  const highRisk = taxGapBySize.filter((item) => item.gap >= 2).length;
 
-  const highRisk = taxGapBySize.filter(
-    (item) => item.gap >= 2
-  ).length;
+  const selectedYearRevenueTrend = useMemo(() => {
+    const quarterSeries = QUARTERS.map((q) => {
+      const rows = yearPredictions.filter(
+        (prediction) => String(prediction.quarter).toUpperCase() === q
+      );
 
-  /* ==========================================================================
-     YEARLY REVENUE
-  ========================================================================== */
+      const actual = rows.reduce(
+        (total, prediction) => total + toNumber(prediction.actual_collected),
+        0
+      );
 
-  const yearlyRevenue = useMemo(() => {
-    return years
-      .slice()
-      .sort((a, b) => a - b)
-      .map((selectedYear) => {
-        const rows = predictions.filter(
-          (prediction) =>
-            Number(prediction.year) ===
-            Number(selectedYear)
-        );
+      const forecast = rows.reduce(
+        (total, prediction) => total + toNumber(prediction.forecasted_revenue),
+        0
+      );
 
-        const actual = rows.reduce(
-          (total, prediction) =>
-            total +
-            toNumber(
-              prediction.actual_collected
-            ),
-          0
-        );
+      return {
+        period: q,
+        actual: actual / 1_000_000,
+        forecast: forecast / 1_000_000,
+        hasRows: rows.length > 0,
+      };
+    }).filter((item) => item.hasRows);
 
-        const forecast = rows.reduce(
-          (total, prediction) =>
-            total +
-            toNumber(
-              prediction.forecasted_revenue
-            ),
-          0
-        );
+    if (quarterSeries.length > 0) {
+      return quarterSeries;
+    }
 
-        return {
-          year: selectedYear,
-          actual:
-            actual / 1_000_000,
-          forecast:
-            forecast / 1_000_000,
-        };
-      });
-  }, [years, predictions]);
+    const actual = yearPredictions.reduce(
+      (total, prediction) => total + toNumber(prediction.actual_collected),
+      0
+    );
+    const forecast = yearPredictions.reduce(
+      (total, prediction) => total + toNumber(prediction.forecasted_revenue),
+      0
+    );
 
-  /* ==========================================================================
-     REVENUE BY BUSINESS SIZE
-  ========================================================================== */
+    return year
+      ? [
+          {
+            period: String(year),
+            actual: actual / 1_000_000,
+            forecast: forecast / 1_000_000,
+          },
+        ]
+      : [];
+  }, [yearPredictions, year]);
 
   const revenueBySize = useMemo(() => {
-    return taxGapBySize
-      .filter(
-        (item) => item.collected > 0
-      )
-      .map((item) => ({
-        name: item.size,
-        value: Number(
-          item.collected.toFixed(2)
-        ),
-      }));
+    const valid = taxGapBySize.filter((item) => item.collected > 0);
+    const totalCollectedM = valid.reduce((sum, item) => sum + item.collected, 0);
+
+    return valid.map((item, idx) => ({
+      name: item.size,
+      value: Number(item.collected.toFixed(2)),
+      collected: item.collected,
+      forecast: item.forecast,
+      gap: item.gap,
+      count: item.count,
+      share:
+        totalCollectedM > 0
+          ? ((item.collected / totalCollectedM) * 100).toFixed(1)
+          : "0.0",
+      collectionRate:
+        item.forecast > 0
+          ? Math.round((item.collected / item.forecast) * 100)
+          : 0,
+      fill: PIE_COLORS[idx % PIE_COLORS.length],
+      borderColor: PIE_BORDER_COLORS[idx % PIE_BORDER_COLORS.length],
+      lightText: PIE_TEXT_LIGHT[idx % PIE_TEXT_LIGHT.length],
+      darkText: PIE_TEXT_DARK[idx % PIE_TEXT_DARK.length],
+    }));
   }, [taxGapBySize]);
 
-  /* ==========================================================================
-     LOADING
-  ========================================================================== */
+  const renderColoredPieLabel = ({
+    cx,
+    cy,
+    midAngle,
+    outerRadius,
+    name,
+    percent,
+    index,
+  }) => {
+    const RADIAN = Math.PI / 180;
+    const radius = outerRadius + 24;
+    const x = cx + radius * Math.cos(-midAngle * RADIAN);
+    const y = cy + radius * Math.sin(-midAngle * RADIAN);
+    const labelColor = isDark
+      ? PIE_TEXT_DARK[index % PIE_TEXT_DARK.length]
+      : PIE_TEXT_LIGHT[index % PIE_TEXT_LIGHT.length];
 
-  const loading =
-    loadingYears ||
-    loadingPredictions;
+    return (
+      <text
+        x={x}
+        y={y}
+        fill={labelColor}
+        textAnchor={x > cx ? "start" : "end"}
+        dominantBaseline="central"
+        style={{ fontSize: 13, fontWeight: 700 }}
+      >
+        {`${name} ${(percent * 100).toFixed(1)}%`}
+      </text>
+    );
+  };
 
-  /* ==========================================================================
-     RENDER
-  ========================================================================== */
+  const loading = loadingYears || loadingPredictions;
 
   return (
     <div
@@ -415,10 +477,7 @@ export default function AnalyticsPage() {
         position: "relative",
       }}
     >
-      {/* ==================================================================
-          HOVER COVER STYLES
-      ================================================================== */}
-
+      {/* HOVER COVER STYLES */}
       <style>
         {`
           .taxpredict-analytics
@@ -430,7 +489,6 @@ export default function AnalyticsPage() {
             flex-direction: column;
             justify-content: center;
             padding: 22px;
-            color: #ffffff;
             opacity: 0;
             transform: translateY(8px);
             transition:
@@ -460,27 +518,22 @@ export default function AnalyticsPage() {
           .metric-cover-text {
             font-size: 13px;
             line-height: 1.55;
-            font-weight: 500;
+            font-weight: 600;
             max-width: 310px;
           }
         `}
       </style>
 
-      {/* ==================================================================
-          FILTERS
-      ================================================================== */}
-
+      {/* FILTERS + THEME TOGGLE */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
-          gap: "40px",
+          gap: "24px",
           marginBottom: 18,
           flexWrap: "wrap",
         }}
       >
-        {/* YEAR SELECTOR */}
-
         <div
           style={{
             display: "flex",
@@ -491,6 +544,7 @@ export default function AnalyticsPage() {
           <label
             style={{
               fontWeight: 600,
+              color: isDark ? "#dbdee1" : "#0f172a",
             }}
           >
             Year:
@@ -499,41 +553,26 @@ export default function AnalyticsPage() {
           <select
             value={year}
             onChange={(event) => {
-              setYear(
-                Number(
-                  event.target.value
-                )
-              );
-
+              setYear(Number(event.target.value));
               setQuarter("SUMMARY");
             }}
-            disabled={
-              loadingYears ||
-              years.length === 0
-            }
+            disabled={loadingYears || years.length === 0}
             style={{
               padding: "6px 10px",
               borderRadius: 6,
-              border:
-                "1px solid #cbd5e1",
-              background: "#ffffff",
+              border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
+              background: isDark ? "#1e1f22" : "#ffffff",
+              color: isDark ? "#f2f3f5" : "#0f172a",
               cursor: "pointer",
             }}
           >
-            {years.map(
-              (selectedYear) => (
-                <option
-                  key={selectedYear}
-                  value={selectedYear}
-                >
-                  {selectedYear}
-                </option>
-              )
-            )}
+            {years.map((selectedYear) => (
+              <option key={selectedYear} value={selectedYear}>
+                {selectedYear}
+              </option>
+            ))}
           </select>
         </div>
-
-        {/* SUMMARY / QUARTERS */}
 
         <div
           style={{
@@ -543,62 +582,50 @@ export default function AnalyticsPage() {
             flexWrap: "wrap",
           }}
         >
-          {[
-            "SUMMARY",
-            ...QUARTERS,
-          ].map(
-            (buttonQuarter) => {
-              const active =
-                quarter ===
-                buttonQuarter;
+          {["SUMMARY", ...QUARTERS].map((buttonQuarter) => {
+            const active = quarter === buttonQuarter;
 
-              return (
-                <button
-                  key={buttonQuarter}
-                  onClick={() =>
-                    setQuarter(
-                      buttonQuarter
-                    )
-                  }
-                  style={{
-                    padding:
-                      "6px 12px",
-                    borderRadius: 6,
-                    border:
-                      "1px solid #cbd5e1",
-                    background: active
-                      ? "#1d4ed8"
-                      : "#f8fafc",
-                    color: active
-                      ? "#ffffff"
-                      : "#1e293b",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  {buttonQuarter ===
-                  "SUMMARY"
-                    ? "All"
-                    : buttonQuarter}
-                </button>
-              );
-            }
-          )}
+            return (
+              <button
+                key={buttonQuarter}
+                onClick={() => setQuarter(buttonQuarter)}
+                style={{
+                  padding: "6px 12px",
+                  borderRadius: 6,
+                  border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
+                  background: active
+                    ? isDark
+                      ? "#5865f2"
+                      : "#2563eb"
+                    : isDark
+                    ? "#383a40"
+                    : "#f8fafc",
+                  color: active
+                    ? "#ffffff"
+                    : isDark
+                    ? "#dbdee1"
+                    : "#1e293b",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {buttonQuarter === "SUMMARY" ? "All" : buttonQuarter}
+              </button>
+            );
+          })}
         </div>
+
+        <ThemeToggleButton style={{ marginLeft: "auto" }} />
       </div>
 
-      {/* ==================================================================
-          ERROR
-      ================================================================== */}
-
+      {/* ERROR */}
       {error && (
         <div
           style={{
             marginBottom: 16,
-            padding:
-              "10px 14px",
-            background: "#fef2f2",
-            color: "#dc2626",
+            padding: "10px 14px",
+            background: isDark ? "#3e292d" : "#fef2f2",
+            color: isDark ? "#fca5a5" : "#dc2626",
             borderRadius: 8,
             fontSize: 13,
           }}
@@ -607,15 +634,12 @@ export default function AnalyticsPage() {
         </div>
       )}
 
-      {/* ==================================================================
-          LOADING
-      ================================================================== */}
-
+      {/* LOADING */}
       {loading ? (
         <div
           style={{
             padding: "30px 0",
-            color: "#64748b",
+            color: subtitleColor,
             fontSize: 14,
           }}
         >
@@ -623,20 +647,9 @@ export default function AnalyticsPage() {
         </div>
       ) : (
         <>
-          {/* ================================================================
-              METRIC CARDS
-          ================================================================= */}
-
-          <div
-            className="grid-4"
-            style={{
-              marginBottom: 24,
-            }}
-          >
-            {/* ============================================================
-                ACTUAL REVENUE
-            ============================================================= */}
-
+          {/* METRIC CARDS (DISCORD CHARCOAL-TINTED PASTEL PALETTE) */}
+          <div className="grid-4" style={{ marginBottom: 24 }}>
+            {/* ACTUAL REVENUE — PASTEL MINT GREEN */}
             <div
               className="metric metric-hover-card"
               style={{
@@ -644,61 +657,44 @@ export default function AnalyticsPage() {
                 overflow: "hidden",
                 cursor: "help",
                 minHeight: 140,
-                border:
-                  "1px solid #15803d",
+                background: isDark ? "#273832" : "#f0fdf4",
+                border: "1.5px solid #4ade80",
               }}
             >
-              <div className="lbl">
-                Actual Revenue
-              </div>
-
+              <div className="lbl">Actual Revenue</div>
               <div
                 className="val"
-                style={{
-                  color: "#15803d",
-                }}
+                style={{ color: isDark ? "#86efac" : "#15803d" }}
               >
-                ₱
-                {(
-                  actualRevenue /
-                  1_000_000
-                ).toFixed(1)}
-                M
+                ₱{(actualRevenue / 1_000_000).toFixed(1)}M
               </div>
-
               <div className="sub">
-                {quarter ===
-                "SUMMARY"
+                {quarter === "SUMMARY"
                   ? `Annual actual — ${year}`
                   : `Actual collections — ${quarter} ${year}`}
               </div>
 
-              {/* SOLID GREEN COVER */}
-
               <div
                 className="metric-cover"
-                style={{
-                  background:
-                    "#15803d",
-                }}
+                style={{ background: "#86efac", color: "#1e1f22" }}
               >
-                <div className="metric-cover-title">
+                <div
+                  className="metric-cover-title"
+                  style={{ color: "#1e1f22" }}
+                >
                   Actual Revenue
                 </div>
-
-                <div className="metric-cover-text">
-                  Revenue recorded as
-                  actually collected
-                  for the selected
-                  year or quarter.
+                <div
+                  className="metric-cover-text"
+                  style={{ color: "#2b2d31" }}
+                >
+                  Revenue recorded as actually collected for the selected year
+                  or quarter.
                 </div>
               </div>
             </div>
 
-            {/* ============================================================
-                FORECAST REVENUE
-            ============================================================= */}
-
+            {/* FORECAST REVENUE — PASTEL SKY BLUE */}
             <div
               className="metric metric-hover-card"
               style={{
@@ -706,62 +702,44 @@ export default function AnalyticsPage() {
                 overflow: "hidden",
                 cursor: "help",
                 minHeight: 140,
-                border:
-                  "1px solid #1d4ed8",
+                background: isDark ? "#283347" : "#eff6ff",
+                border: "1.5px solid #60a5fa",
               }}
             >
-              <div className="lbl">
-                Forecast Revenue
-              </div>
-
+              <div className="lbl">Forecast Revenue</div>
               <div
                 className="val"
-                style={{
-                  color: "#1d4ed8",
-                }}
+                style={{ color: isDark ? "#93c5fd" : "#1d4ed8" }}
               >
-                ₱
-                {(
-                  forecastRevenue /
-                  1_000_000
-                ).toFixed(1)}
-                M
+                ₱{(forecastRevenue / 1_000_000).toFixed(1)}M
               </div>
-
               <div className="sub">
-                {quarter ===
-                "SUMMARY"
+                {quarter === "SUMMARY"
                   ? `Annual forecast — ${year}`
                   : `Forecast — ${quarter} ${year}`}
               </div>
 
-              {/* SOLID BLUE COVER */}
-
               <div
                 className="metric-cover"
-                style={{
-                  background:
-                    "#1d4ed8",
-                }}
+                style={{ background: "#93c5fd", color: "#1e1f22" }}
               >
-                <div className="metric-cover-title">
+                <div
+                  className="metric-cover-title"
+                  style={{ color: "#1e1f22" }}
+                >
                   Forecast Revenue
                 </div>
-
-                <div className="metric-cover-text">
-                  Estimated revenue
-                  generated by the
-                  system's predictive
-                  model for the
-                  selected period.
+                <div
+                  className="metric-cover-text"
+                  style={{ color: "#2b2d31" }}
+                >
+                  Estimated revenue generated by the system's predictive model
+                  for the selected period.
                 </div>
               </div>
             </div>
 
-            {/* ============================================================
-                TAX GAP
-            ============================================================= */}
-
+            {/* TOTAL BUSINESS TAX GAP — PASTEL CORAL RED */}
             <div
               className="metric metric-hover-card"
               style={{
@@ -769,63 +747,44 @@ export default function AnalyticsPage() {
                 overflow: "hidden",
                 cursor: "help",
                 minHeight: 140,
-                border:
-                  "1px solid #dc2626",
+                background: isDark ? "#3e292d" : "#fef2f2",
+                border: "1.5px solid #f87171",
               }}
             >
-              <div className="lbl">
-                Total Business Tax Gap
-              </div>
-
+              <div className="lbl">Total Business Tax Gap</div>
               <div
                 className="val"
-                style={{
-                  color: "#dc2626",
-                }}
+                style={{ color: isDark ? "#fca5a5" : "#dc2626" }}
               >
-                ₱
-                {(
-                  totalGap /
-                  1_000_000
-                ).toFixed(1)}
-                M
+                ₱{(totalGap / 1_000_000).toFixed(1)}M
               </div>
-
               <div className="sub">
-                {quarter ===
-                "SUMMARY"
+                {quarter === "SUMMARY"
                   ? `Annual gap — ${year}`
                   : `${quarter} potential shortfall`}
               </div>
 
-              {/* SOLID RED COVER */}
-
               <div
                 className="metric-cover"
-                style={{
-                  background:
-                    "#dc2626",
-                }}
+                style={{ background: "#fca5a5", color: "#1e1f22" }}
               >
-                <div className="metric-cover-title">
+                <div
+                  className="metric-cover-title"
+                  style={{ color: "#1e1f22" }}
+                >
                   Tax Gap
                 </div>
-
-                <div className="metric-cover-text">
-                  The difference
-                  identified by the
-                  system between the
-                  expected tax amount
-                  and the amount
-                  actually collected.
+                <div
+                  className="metric-cover-text"
+                  style={{ color: "#2b2d31" }}
+                >
+                  The difference identified by the system between the expected
+                  tax amount and the amount actually collected.
                 </div>
               </div>
             </div>
 
-            {/* ============================================================
-                HIGH RISK
-            ============================================================= */}
-
+            {/* HIGH-RISK SIZES — PASTEL PEACH ORANGE */}
             <div
               className="metric metric-hover-card"
               style={{
@@ -833,329 +792,338 @@ export default function AnalyticsPage() {
                 overflow: "hidden",
                 cursor: "help",
                 minHeight: 140,
-                border:
-                  "1px solid #b91c1c",
+                background: isDark ? "#3e3127" : "#fff7ed",
+                border: "1.5px solid #fb923c",
               }}
             >
-              <div className="lbl">
-                High-Risk Sizes
-              </div>
-
+              <div className="lbl">High-Risk Sizes</div>
               <div
                 className="val"
-                style={{
-                  color: "#b91c1c",
-                }}
+                style={{ color: isDark ? "#fdba74" : "#ea580c" }}
               >
                 {highRisk}
               </div>
-
-              <div className="sub">
-                Gap ≥ ₱2M
-              </div>
-
-              {/* SOLID DARK RED COVER */}
+              <div className="sub">Gap ≥ ₱2M</div>
 
               <div
                 className="metric-cover"
-                style={{
-                  background:
-                    "#b91c1c",
-                }}
+                style={{ background: "#fdba74", color: "#1e1f22" }}
               >
-                <div className="metric-cover-title">
+                <div
+                  className="metric-cover-title"
+                  style={{ color: "#1e1f22" }}
+                >
                   High-Risk Sizes
                 </div>
-
-                <div className="metric-cover-text">
-                  Number of
-                  business-size
-                  categories where
-                  the identified tax
-                  gap reaches at least
-                  ₱2M.
+                <div
+                  className="metric-cover-text"
+                  style={{ color: "#2b2d31" }}
+                >
+                  Number of business-size categories where the identified tax
+                  gap reaches at least ₱2M.
                 </div>
               </div>
             </div>
           </div>
 
           {/* =================================================================
-              YEARLY SUMMARY
+              YEARLY SUMMARY VIEW ("All") — ALL 4 CHARTS
           ================================================================= */}
-
-          {quarter ===
-            "SUMMARY" && (
+          {quarter === "SUMMARY" && (
             <>
-              {/* ============================================================
-                  YEARLY LINE GRAPH
-              ============================================================= */}
-
-              <div
-                className="card"
-                style={{
-                  marginBottom: 20,
-                }}
-              >
-                <div
-                  style={{
-                    marginBottom: 14,
-                  }}
-                >
-                  <div
-                    className="section-title"
-                    style={{
-                      marginBottom: 2,
-                    }}
-                  >
-                    Business Tax Revenue —
-                    Actual vs Forecast (₱M)
+              {/* CHART 1: QUARTERLY LINE GRAPH FOR SELECTED YEAR */}
+              <div className="card" style={{ marginBottom: 20 }}>
+                <div style={{ marginBottom: 14 }}>
+                  <div className="section-title" style={{ marginBottom: 2 }}>
+                    Business Tax Revenue — Actual vs Forecast (₱M) — {year}
                   </div>
-
                   <div
                     style={{
-                      fontSize: 12,
-                      color: "#94a3b8",
+                      fontSize: 12.5,
+                      color: subtitleColor,
+                      fontWeight: 500,
                     }}
                   >
-                    Yearly revenue
-                    performance
+                    Quarterly revenue performance for {year}
                   </div>
                 </div>
 
-                <ResponsiveContainer
-                  width="100%"
-                  height={300}
-                >
-                  <LineChart
-                    data={
-                      yearlyRevenue
-                    }
-                  >
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      stroke="#e2e8f0"
-                    />
-
+                <ResponsiveContainer width="100%" height={300}>
+                  <LineChart data={selectedYearRevenueTrend}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                     <XAxis
-                      dataKey="year"
-                      tick={{
-                        fontSize: 12,
-                      }}
-                      stroke="#cbd5e1"
+                      dataKey="period"
+                      tick={axisTickStyle}
+                      stroke={axisStroke}
                     />
-
                     <YAxis
-                      tick={{
-                        fontSize: 12,
-                      }}
-                      stroke="#cbd5e1"
-                      label={{
-                        value:
-                          "₱ Million",
-                        angle: -90,
-                        position:
-                          "insideLeft",
-                        style: {
-                          fontSize: 11,
-                        },
-                      }}
+                      tick={axisTickStyle}
+                      stroke={axisStroke}
+                      label={yAxisLabel}
                     />
-
                     <Tooltip
-                      formatter={(
-                        value,
-                        name
-                      ) => [
-                        `₱${toNumber(
-                          value
-                        ).toFixed(1)}M`,
+                      contentStyle={tooltipContentStyle}
+                      labelStyle={tooltipLabelStyle}
+                      labelFormatter={(label) =>
+                        label === String(year) ? `${year}` : `${label} — ${year}`
+                      }
+                      formatter={(value, name) => [
+                        `₱${toNumber(value).toFixed(1)}M`,
                         name,
                       ]}
                     />
-
-                    <Legend />
-
-                    {/* ACTUAL */}
-
+                    <Legend wrapperStyle={legendStyle} />
                     <Line
                       type="monotone"
                       dataKey="actual"
-                      stroke={
-                        COLORS.actual
-                      }
-                      strokeWidth={3}
+                      stroke={COLORS.actual}
+                      strokeWidth={3.5}
                       dot={{
-                        r: 5,
-                        fill:
-                          COLORS.actual,
-                        stroke:
-                          "#ffffff",
+                        r: 5.5,
+                        fill: COLORS.actual,
+                        stroke: COLORS.actualBorder,
                         strokeWidth: 2,
                       }}
-                      activeDot={{
-                        r: 7,
-                      }}
+                      activeDot={{ r: 7 }}
                       name="Actual Revenue"
                     />
-
-                    {/* FORECAST */}
-
                     <Line
                       type="monotone"
                       dataKey="forecast"
-                      stroke={
-                        COLORS.forecast
-                      }
-                      strokeWidth={3}
+                      stroke={COLORS.forecast}
+                      strokeWidth={3.5}
                       dot={{
-                        r: 5,
-                        fill:
-                          COLORS.forecast,
-                        stroke:
-                          "#ffffff",
+                        r: 5.5,
+                        fill: COLORS.forecast,
+                        stroke: COLORS.forecastBorder,
                         strokeWidth: 2,
                       }}
-                      activeDot={{
-                        r: 7,
-                      }}
+                      activeDot={{ r: 7 }}
                       name="Forecast Revenue"
                     />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
 
-              {/* ============================================================
-                  YEARLY BUSINESS SIZE BAR
-              ============================================================= */}
-
-              <div
-                className="card"
-                style={{
-                  marginBottom: 20,
-                }}
-              >
-                <div
-                  style={{
-                    marginBottom: 14,
-                  }}
-                >
-                  <div
-                    className="section-title"
-                    style={{
-                      marginBottom: 2,
-                    }}
-                  >
-                    Tax Gap vs Actual
-                    Collected by Business
-                    Size (₱M)
+              {/* CHART 2: TAX GAP VS ACTUAL COLLECTED BY BUSINESS SIZE */}
+              <div className="card" style={{ marginBottom: 20 }}>
+                <div style={{ marginBottom: 14 }}>
+                  <div className="section-title" style={{ marginBottom: 2 }}>
+                    Tax Gap vs Actual Collected by Business Size (₱M) — {year}
                   </div>
-
                   <div
                     style={{
-                      fontSize: 12,
-                      color: "#94a3b8",
+                      fontSize: 12.5,
+                      color: subtitleColor,
+                      fontWeight: 500,
                     }}
                   >
-                    Annual totals for{" "}
-                    {year}
+                    Annual totals for {year}
                   </div>
                 </div>
 
-                {taxGapBySize.length ===
-                0 ? (
+                {taxGapBySize.length === 0 ? (
                   <div
                     style={{
                       fontSize: 13,
-                      color: "#94a3b8",
-                      padding:
-                        "24px 0",
-                      textAlign:
-                        "center",
+                      color: subtitleColor,
+                      padding: "24px 0",
+                      textAlign: "center",
                     }}
                   >
-                    No business-size
-                    data available
-                    for {year}.
+                    No business-size data available for {year}.
                   </div>
                 ) : (
-                  <ResponsiveContainer
-                    width="100%"
-                    height={300}
-                  >
-                    <BarChart
-                      data={
-                        taxGapBySize
-                      }
-                      barCategoryGap="20%"
-                    >
-                      <CartesianGrid
-                        strokeDasharray="3 3"
-                        stroke="#e2e8f0"
-                      />
-
+                  <ResponsiveContainer width="100%" height={300}>
+                    <BarChart data={taxGapBySize} barCategoryGap="20%">
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                       <XAxis
                         dataKey="size"
-                        tick={{
-                          fontSize: 12,
-                        }}
-                        stroke="#cbd5e1"
+                        tick={axisTickStyle}
+                        stroke={axisStroke}
                       />
-
                       <YAxis
-                        tick={{
-                          fontSize: 12,
-                        }}
-                        stroke="#cbd5e1"
-                        label={{
-                          value:
-                            "₱ Million",
-                          angle: -90,
-                          position:
-                            "insideLeft",
-                          style: {
-                            fontSize: 11,
-                          },
-                        }}
+                        tick={axisTickStyle}
+                        stroke={axisStroke}
+                        label={yAxisLabel}
                       />
-
                       <Tooltip
-                        formatter={(value) =>
-                          formatMillion(
-                            value
-                          )
-                        }
+                        contentStyle={tooltipContentStyle}
+                        labelStyle={tooltipLabelStyle}
+                        labelFormatter={(label) => `${label} — ${year}`}
+                        formatter={(value, name) => [
+                          formatMillion(value),
+                          name,
+                        ]}
                       />
-
-                      <Legend />
-
-                      {/* ACTUAL COLLECTED = GREEN */}
-
+                      <Legend wrapperStyle={legendStyle} />
                       <Bar
                         dataKey="collected"
-                        fill={
-                          COLORS.actual
-                        }
-                        stroke={
-                          COLORS.actualBorder
-                        }
-                        strokeWidth={1}
+                        fill={COLORS.actual}
+                        stroke={COLORS.actualBorder}
+                        strokeWidth={1.5}
+                        radius={[4, 4, 0, 0]}
                         name="Actual Collected"
                       />
-
-                      {/* TAX GAP = RED */}
-
                       <Bar
                         dataKey="gap"
-                        fill={
-                          COLORS.taxGap
-                        }
-                        stroke={
-                          COLORS.taxGapBorder
-                        }
-                        strokeWidth={1}
+                        fill={COLORS.taxGap}
+                        stroke={COLORS.taxGapBorder}
+                        strokeWidth={1.5}
+                        radius={[4, 4, 0, 0]}
                         name="Tax Gap"
                       />
                     </BarChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+
+              {/* CHART 3: FORECAST VS ACTUAL REVENUE BY BUSINESS SIZE */}
+              <div className="card" style={{ marginBottom: 20 }}>
+                <div style={{ marginBottom: 14 }}>
+                  <div className="section-title" style={{ marginBottom: 2 }}>
+                    Forecast vs Actual Revenue by Business Size (₱M) — {year}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      color: subtitleColor,
+                      fontWeight: 500,
+                    }}
+                  >
+                    Projected vs collected revenue per business tier for {year}
+                  </div>
+                </div>
+
+                {taxGapBySize.length === 0 ? (
+                  <div
+                    style={{
+                      fontSize: 13,
+                      color: subtitleColor,
+                      padding: "24px 0",
+                      textAlign: "center",
+                    }}
+                  >
+                    No business-size revenue data available for {year}.
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height={300}>
+                    <BarChart data={taxGapBySize} barCategoryGap="20%">
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                      <XAxis
+                        dataKey="size"
+                        tick={axisTickStyle}
+                        stroke={axisStroke}
+                      />
+                      <YAxis
+                        tick={axisTickStyle}
+                        stroke={axisStroke}
+                        label={yAxisLabel}
+                      />
+                      <Tooltip
+                        contentStyle={tooltipContentStyle}
+                        labelStyle={tooltipLabelStyle}
+                        labelFormatter={(label) => `${label} — ${year}`}
+                        formatter={(value, name) => [
+                          formatMillion(value),
+                          name,
+                        ]}
+                      />
+                      <Legend wrapperStyle={legendStyle} />
+                      <Bar
+                        dataKey="forecast"
+                        fill={COLORS.businessSize}
+                        stroke={COLORS.businessSizeBorder}
+                        strokeWidth={1.5}
+                        radius={[4, 4, 0, 0]}
+                        name="Forecast Revenue"
+                      />
+                      <Bar
+                        dataKey="collected"
+                        fill={COLORS.actual}
+                        stroke={COLORS.actualBorder}
+                        strokeWidth={1.5}
+                        radius={[4, 4, 0, 0]}
+                        name="Actual Collected"
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+
+              {/* CHART 4: ANNUAL ACTUAL REVENUE SHARE BY BUSINESS SIZE (PIE) */}
+              <div className="card" style={{ marginBottom: 20 }}>
+                <div style={{ marginBottom: 14 }}>
+                  <div className="section-title" style={{ marginBottom: 2 }}>
+                    Actual Revenue by Business Size — {year}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      color: subtitleColor,
+                      fontWeight: 500,
+                    }}
+                  >
+                    Share of annual collected revenue for {year}
+                  </div>
+                </div>
+
+                {revenueBySize.length === 0 ? (
+                  <div
+                    style={{
+                      fontSize: 13,
+                      color: subtitleColor,
+                      padding: "24px 0",
+                      textAlign: "center",
+                    }}
+                  >
+                    No revenue data available for {year}.
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height={330}>
+                    <PieChart>
+                      <Pie
+                        data={revenueBySize}
+                        dataKey="value"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        outerRadius={112}
+                        label={renderColoredPieLabel}
+                        labelLine={{ stroke: axisStroke, strokeWidth: 1.2 }}
+                      >
+                        {revenueBySize.map((entry, index) => (
+                          <Cell
+                            key={`summary-cell-${index}`}
+                            fill={entry.fill}
+                            stroke={entry.borderColor}
+                            strokeWidth={1.5}
+                          />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        content={
+                          <CustomPieTooltip
+                            year={year}
+                            quarter={quarter}
+                            isDark={isDark}
+                          />
+                        }
+                      />
+                      <Legend
+                        wrapperStyle={legendStyle}
+                        formatter={(value, entry) => {
+                          const labelColor = isDark
+                            ? entry?.payload?.darkText || "#f2f3f5"
+                            : entry?.payload?.lightText || "#1e293b";
+                          return (
+                            <span style={{ color: labelColor, fontWeight: 700 }}>
+                              {value}
+                            </span>
+                          );
+                        }}
+                      />
+                    </PieChart>
                   </ResponsiveContainer>
                 )}
               </div>
@@ -1163,288 +1131,157 @@ export default function AnalyticsPage() {
           )}
 
           {/* =================================================================
-              QUARTER VIEW
+              QUARTER VIEW (Q1 - Q4)
           ================================================================= */}
-
-          {quarter !==
-            "SUMMARY" && (
+          {quarter !== "SUMMARY" && (
             <>
-              {/* QUARTER HEADER */}
-
               <div
                 style={{
                   marginBottom: 16,
                   fontSize: 14,
-                  color: "#475569",
-                  fontWeight: 600,
+                  color: isDark ? "#dbdee1" : "#334155",
+                  fontWeight: 700,
                 }}
               >
-                Revenue Analysis —{" "}
-                {quarter} {year}
+                Revenue Analysis — {quarter} {year}
               </div>
 
-              {/* ============================================================
-                  QUARTER ACTUAL VS FORECAST
-              ============================================================= */}
-
-              <div
-                className="card"
-                style={{
-                  marginBottom: 20,
-                }}
-              >
-                <div
-                  style={{
-                    marginBottom: 14,
-                  }}
-                >
-                  <div
-                    className="section-title"
-                    style={{
-                      marginBottom: 2,
-                    }}
-                  >
-                    {quarter} Revenue —
-                    Actual vs Forecast (₱M)
+              <div className="card" style={{ marginBottom: 20 }}>
+                <div style={{ marginBottom: 14 }}>
+                  <div className="section-title" style={{ marginBottom: 2 }}>
+                    {quarter} Revenue — Actual vs Forecast (₱M) — {year}
                   </div>
-
                   <div
                     style={{
-                      fontSize: 12,
-                      color: "#94a3b8",
+                      fontSize: 12.5,
+                      color: subtitleColor,
+                      fontWeight: 500,
                     }}
                   >
-                    Quarterly revenue
-                    comparison for{" "}
-                    {year}
+                    Quarterly revenue comparison for {quarter} {year}
                   </div>
                 </div>
 
-                <ResponsiveContainer
-                  width="100%"
-                  height={300}
-                >
+                <ResponsiveContainer width="100%" height={300}>
                   <BarChart
                     data={[
                       {
-                        category:
-                          quarter,
-                        actual:
-                          actualRevenue /
-                          1_000_000,
-                        forecast:
-                          forecastRevenue /
-                          1_000_000,
+                        category: `${quarter} ${year}`,
+                        actual: actualRevenue / 1_000_000,
+                        forecast: forecastRevenue / 1_000_000,
                       },
                     ]}
                     barCategoryGap="20%"
                   >
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      stroke="#e2e8f0"
-                    />
-
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                     <XAxis
                       dataKey="category"
-                      tick={{
-                        fontSize: 12,
-                      }}
-                      stroke="#cbd5e1"
+                      tick={axisTickStyle}
+                      stroke={axisStroke}
                     />
-
                     <YAxis
-                      tick={{
-                        fontSize: 12,
-                      }}
-                      stroke="#cbd5e1"
-                      label={{
-                        value:
-                          "₱ Million",
-                        angle: -90,
-                        position:
-                          "insideLeft",
-                        style: {
-                          fontSize: 11,
-                        },
-                      }}
+                      tick={axisTickStyle}
+                      stroke={axisStroke}
+                      label={yAxisLabel}
                     />
-
                     <Tooltip
-                      formatter={(
-                        value,
-                        name
-                      ) => [
-                        `₱${toNumber(
-                          value
-                        ).toFixed(1)}M`,
+                      contentStyle={tooltipContentStyle}
+                      labelStyle={tooltipLabelStyle}
+                      labelFormatter={(label) => `${label}`}
+                      formatter={(value, name) => [
+                        `₱${toNumber(value).toFixed(1)}M`,
                         name,
                       ]}
                     />
-
-                    <Legend />
-
-                    {/* ACTUAL */}
-
+                    <Legend wrapperStyle={legendStyle} />
                     <Bar
                       dataKey="actual"
-                      fill={
-                        COLORS.actual
-                      }
-                      stroke={
-                        COLORS.actualBorder
-                      }
-                      strokeWidth={1}
+                      fill={COLORS.actual}
+                      stroke={COLORS.actualBorder}
+                      strokeWidth={1.5}
+                      radius={[4, 4, 0, 0]}
                       name="Actual Revenue"
                     />
-
-                    {/* FORECAST */}
-
                     <Bar
                       dataKey="forecast"
-                      fill={
-                        COLORS.forecast
-                      }
-                      stroke={
-                        COLORS.forecastBorder
-                      }
-                      strokeWidth={1}
+                      fill={COLORS.forecast}
+                      stroke={COLORS.forecastBorder}
+                      strokeWidth={1.5}
+                      radius={[4, 4, 0, 0]}
                       name="Forecast Revenue"
                     />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
 
-              {/* ============================================================
-                  QUARTER BUSINESS SIZE
-              ============================================================= */}
-
-              <div
-                className="card"
-                style={{
-                  marginBottom: 20,
-                }}
-              >
-                <div
-                  style={{
-                    marginBottom: 14,
-                  }}
-                >
-                  <div
-                    className="section-title"
-                    style={{
-                      marginBottom: 2,
-                    }}
-                  >
-                    Tax Gap vs Actual
-                    Collected by Business
-                    Size (₱M)
+              <div className="card" style={{ marginBottom: 20 }}>
+                <div style={{ marginBottom: 14 }}>
+                  <div className="section-title" style={{ marginBottom: 2 }}>
+                    Tax Gap vs Actual Collected by Business Size (₱M) — {quarter}{" "}
+                    {year}
                   </div>
-
                   <div
                     style={{
-                      fontSize: 12,
-                      color: "#94a3b8",
+                      fontSize: 12.5,
+                      color: subtitleColor,
+                      fontWeight: 500,
                     }}
                   >
-                    {quarter} {year} —
-                    business-size
-                    breakdown
+                    Business-size breakdown for {quarter} {year}
                   </div>
                 </div>
 
-                {taxGapBySize.length ===
-                0 ? (
+                {taxGapBySize.length === 0 ? (
                   <div
                     style={{
                       fontSize: 13,
-                      color: "#94a3b8",
-                      padding:
-                        "24px 0",
-                      textAlign:
-                        "center",
+                      color: subtitleColor,
+                      padding: "24px 0",
+                      textAlign: "center",
                     }}
                   >
-                    No business-size
-                    data available
-                    for {quarter}{" "}
-                    {year}.
+                    No business-size data available for {quarter} {year}.
                   </div>
                 ) : (
-                  <ResponsiveContainer
-                    width="100%"
-                    height={300}
-                  >
-                    <BarChart
-                      data={
-                        taxGapBySize
-                      }
-                      barCategoryGap="20%"
-                    >
-                      <CartesianGrid
-                        strokeDasharray="3 3"
-                        stroke="#e2e8f0"
-                      />
-
+                  <ResponsiveContainer width="100%" height={300}>
+                    <BarChart data={taxGapBySize} barCategoryGap="20%">
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                       <XAxis
                         dataKey="size"
-                        tick={{
-                          fontSize: 12,
-                        }}
-                        stroke="#cbd5e1"
+                        tick={axisTickStyle}
+                        stroke={axisStroke}
                       />
-
                       <YAxis
-                        tick={{
-                          fontSize: 12,
-                        }}
-                        stroke="#cbd5e1"
-                        label={{
-                          value:
-                            "₱ Million",
-                          angle: -90,
-                          position:
-                            "insideLeft",
-                          style: {
-                            fontSize: 11,
-                          },
-                        }}
+                        tick={axisTickStyle}
+                        stroke={axisStroke}
+                        label={yAxisLabel}
                       />
-
                       <Tooltip
-                        formatter={(value) =>
-                          formatMillion(
-                            value
-                          )
+                        contentStyle={tooltipContentStyle}
+                        labelStyle={tooltipLabelStyle}
+                        labelFormatter={(label) =>
+                          `${label} — ${quarter} ${year}`
                         }
+                        formatter={(value, name) => [
+                          formatMillion(value),
+                          name,
+                        ]}
                       />
-
-                      <Legend />
-
-                      {/* ACTUAL = GREEN */}
-
+                      <Legend wrapperStyle={legendStyle} />
                       <Bar
                         dataKey="collected"
-                        fill={
-                          COLORS.actual
-                        }
-                        stroke={
-                          COLORS.actualBorder
-                        }
-                        strokeWidth={1}
+                        fill={COLORS.actual}
+                        stroke={COLORS.actualBorder}
+                        strokeWidth={1.5}
+                        radius={[4, 4, 0, 0]}
                         name="Actual Collected"
                       />
-
-                      {/* TAX GAP = RED */}
-
                       <Bar
                         dataKey="gap"
-                        fill={
-                          COLORS.taxGap
-                        }
-                        stroke={
-                          COLORS.taxGapBorder
-                        }
-                        strokeWidth={1}
+                        fill={COLORS.taxGap}
+                        stroke={COLORS.taxGapBorder}
+                        strokeWidth={1.5}
+                        radius={[4, 4, 0, 0]}
                         name="Tax Gap"
                       />
                     </BarChart>
@@ -1452,121 +1289,77 @@ export default function AnalyticsPage() {
                 )}
               </div>
 
-              {/* ============================================================
-                  QUARTER PIE CHART
-              ============================================================= */}
-
-              <div
-                className="card"
-                style={{
-                  marginBottom: 20,
-                }}
-              >
-                <div
-                  style={{
-                    marginBottom: 14,
-                  }}
-                >
-                  <div
-                    className="section-title"
-                    style={{
-                      marginBottom: 2,
-                    }}
-                  >
-                    {quarter} Actual Revenue by
-                    Business Size
+              <div className="card" style={{ marginBottom: 20 }}>
+                <div style={{ marginBottom: 14 }}>
+                  <div className="section-title" style={{ marginBottom: 2 }}>
+                    {quarter} Actual Revenue by Business Size — {year}
                   </div>
-
                   <div
                     style={{
-                      fontSize: 12,
-                      color: "#94a3b8",
+                      fontSize: 12.5,
+                      color: subtitleColor,
+                      fontWeight: 500,
                     }}
                   >
-                    Share of actual
-                    collected revenue
-                    for {quarter}{" "}
-                    {year}
+                    Share of actual collected revenue for {quarter} {year}
                   </div>
                 </div>
 
-                {revenueBySize.length ===
-                0 ? (
+                {revenueBySize.length === 0 ? (
                   <div
                     style={{
                       fontSize: 13,
-                      color: "#94a3b8",
-                      padding:
-                        "24px 0",
-                      textAlign:
-                        "center",
+                      color: subtitleColor,
+                      padding: "24px 0",
+                      textAlign: "center",
                     }}
                   >
-                    No revenue data
-                    available for{" "}
-                    {quarter}{" "}
-                    {year}.
+                    No revenue data available for {quarter} {year}.
                   </div>
                 ) : (
-                  <ResponsiveContainer
-                    width="100%"
-                    height={320}
-                  >
+                  <ResponsiveContainer width="100%" height={330}>
                     <PieChart>
                       <Pie
-                        data={
-                          revenueBySize
-                        }
+                        data={revenueBySize}
                         dataKey="value"
                         nameKey="name"
                         cx="50%"
                         cy="50%"
-                        outerRadius={110}
-                        label={({
-                          name,
-                          percent,
-                        }) =>
-                          `${name} ${(
-                            percent * 100
-                          ).toFixed(1)}%`
-                        }
+                        outerRadius={112}
+                        label={renderColoredPieLabel}
+                        labelLine={{ stroke: axisStroke, strokeWidth: 1.2 }}
                       >
-                        {revenueBySize.map(
-                          (
-                            entry,
-                            index
-                          ) => (
-                            <Cell
-                              key={`cell-${index}`}
-                              fill={
-                                PIE_COLORS[
-                                  index %
-                                    PIE_COLORS.length
-                                ]
-                              }
-                              stroke={
-                                PIE_BORDER_COLORS[
-                                  index %
-                                    PIE_BORDER_COLORS.length
-                                ]
-                              }
-                              strokeWidth={1}
-                            />
-                          )
-                        )}
+                        {revenueBySize.map((entry, index) => (
+                          <Cell
+                            key={`cell-${index}`}
+                            fill={entry.fill}
+                            stroke={entry.borderColor}
+                            strokeWidth={1.5}
+                          />
+                        ))}
                       </Pie>
-
                       <Tooltip
-                        formatter={(
-                          value
-                        ) =>
-                          `₱${toNumber(
-                            value
-                          ).toFixed(1)}M`
+                        content={
+                          <CustomPieTooltip
+                            year={year}
+                            quarter={quarter}
+                            isDark={isDark}
+                          />
                         }
                       />
-
-                      <Legend />
+                      <Legend
+                        wrapperStyle={legendStyle}
+                        formatter={(value, entry) => {
+                          const labelColor = isDark
+                            ? entry?.payload?.darkText || "#f2f3f5"
+                            : entry?.payload?.lightText || "#1e293b";
+                          return (
+                            <span style={{ color: labelColor, fontWeight: 700 }}>
+                              {value}
+                            </span>
+                          );
+                        }}
+                      />
                     </PieChart>
                   </ResponsiveContainer>
                 )}
