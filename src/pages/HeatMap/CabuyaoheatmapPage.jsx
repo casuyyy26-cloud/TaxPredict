@@ -1,17 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
-import L from "leaflet";
-import {
-  MapContainer,
-  TileLayer,
-  GeoJSON,
-  ZoomControl,
-  useMap,
-} from "react-leaflet";
-import "leaflet/dist/leaflet.css";
+import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import maplibregl from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
 
 import cabuyaoGeojson from "./cabuyao-barangays.geojson.json";
-import cabuyaoMask from "./cabuyao-mask.geojson.json";
 
+const PROD_API_URL = "https://tax-predict.vercel.app";
 const API_URL =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) ||
   process.env.REACT_APP_API_URL ||
@@ -22,33 +15,40 @@ const API_URL =
 const COLORS = {
   none: {
     fill: "#86efac",
-    border: "#22c55e",
+    extrusion: "#22c55e",
+    border: "#16a34a",
     badge: "#dcfce7",
     text: "#15803d",
     label: "NO TAX GAP",
   },
   gap: {
     fill: "#fcd34d",
-    border: "#f59e0b",
+    extrusion: "#f59e0b",
+    border: "#d97706",
     badge: "#fef3c7",
     text: "#b45309",
     label: "TAX GAP",
   },
   high: {
     fill: "#fca5a5",
-    border: "#ef4444",
+    extrusion: "#ef4444",
+    border: "#dc2626",
     badge: "#fee2e2",
     text: "#dc2626",
     label: "HIGH TAX GAP",
   },
   noData: {
-    fill: "#e2e8f0",
-    border: "#cbd5e1",
+    fill: "#cbd5e1",
+    extrusion: "#94a3b8",
+    border: "#64748b",
     badge: "#f1f5f9",
-    text: "#64748b",
+    text: "#475569",
     label: "NO DATA",
   },
 };
+
+const DEFAULT_3D_PITCH = 48;
+const DEFAULT_3D_BEARING = -14;
 
 function normalizeName(value) {
   if (!value) return "";
@@ -58,6 +58,7 @@ function normalizeName(value) {
     .replace(/^barangay\s+/i, "")
     .replace(/^brgy\.\s*/i, "")
     .replace(/^brgy\s+/i, "")
+    .replace(/[-_]+/g, "")
     .replace(/\s+/g, " ");
 }
 
@@ -100,37 +101,71 @@ function getBarangayName(feature) {
   );
 }
 
-function FitBounds({ geojson }) {
-  const map = useMap();
+function getFeatureBounds(feature) {
+  const bounds = new maplibregl.LngLatBounds();
+  const geom = feature?.geometry;
+  if (!geom) return bounds;
 
-  useEffect(() => {
-    if (!geojson) return;
-    try {
-      const layer = L.geoJSON(geojson);
-      const bounds = layer.getBounds();
-
-      if (bounds.isValid()) {
-        map.fitBounds(bounds, {
-          paddingTopLeft: [25, 40],
-          paddingBottomRight: [25, 40],
-          maxZoom: 13,
-        });
-      } else {
-        map.setView([14.275, 121.125], 12);
-      }
-
-      map.setMaxBounds([
-        [14.17, 121.05],
-        [14.35, 121.2],
-      ]);
-      map.setMinZoom(11);
-    } catch (error) {
-      console.error("Unable to fit Cabuyao map bounds:", error);
-      map.setView([14.275, 121.125], 12);
+  const extendCoords = (coords) => {
+    if (!Array.isArray(coords)) return;
+    if (typeof coords[0] === "number" && typeof coords[1] === "number") {
+      bounds.extend([coords[0], coords[1]]);
+    } else {
+      coords.forEach(extendCoords);
     }
-  }, [geojson, map]);
+  };
 
-  return null;
+  extendCoords(geom.coordinates);
+  return bounds;
+}
+
+function getCollectionBounds(featureCollection) {
+  const bounds = new maplibregl.LngLatBounds();
+  (featureCollection?.features || []).forEach((f) => {
+    const fb = getFeatureBounds(f);
+    if (!fb.isEmpty()) bounds.extend(fb);
+  });
+  return bounds;
+}
+
+// Build an inverse mask polygon with holes matching Cabuyao's exact barangay borders
+function buildCabuyaoInverseMask(featureCollection) {
+  const holes = [];
+  (featureCollection?.features || []).forEach((feature) => {
+    const geom = feature?.geometry;
+    if (!geom) return;
+    if (geom.type === "Polygon" && Array.isArray(geom.coordinates?.[0])) {
+      holes.push(geom.coordinates[0]);
+    } else if (geom.type === "MultiPolygon" && Array.isArray(geom.coordinates)) {
+      geom.coordinates.forEach((poly) => {
+        if (Array.isArray(poly?.[0])) {
+          holes.push(poly[0]);
+        }
+      });
+    }
+  });
+
+  const worldRing = [
+    [-180, -85],
+    [180, -85],
+    [180, 85],
+    [-180, 85],
+    [-180, -85],
+  ];
+
+  return {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "Polygon",
+          coordinates: [worldRing, ...holes],
+        },
+      },
+    ],
+  };
 }
 
 export default function CabuyaoheatmapPage() {
@@ -138,24 +173,47 @@ export default function CabuyaoheatmapPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [is3D, setIs3D] = useState(true);
+  const [heightMetric, setHeightMetric] = useState("actualGap");
+  const [selectedKey, setSelectedKey] = useState(null);
+  const [mapReady, setMapReady] = useState(false);
+
+  const mapContainerRef = useRef(null);
+  const mapRef = useRef(null);
+  const popupRef = useRef(null);
+  const hoveredIdRef = useRef(null);
+  const lookupRef = useRef({});
+  const enrichedRef = useRef(null);
 
   useEffect(() => {
     let mounted = true;
+
+    async function fetchFromBase(baseUrl) {
+      const response = await fetch(`${baseUrl}/api/predictions?limit=10000`);
+      if (!response.ok) {
+        throw new Error(`Prediction API returned ${response.status}`);
+      }
+      const result = await response.json();
+      return Array.isArray(result)
+        ? result
+        : result?.predictions || result?.rows || result?.data || [];
+    }
 
     async function loadPredictions() {
       try {
         setLoading(true);
         setError("");
 
-        const response = await fetch(`${API_URL}/api/predictions?limit=10000`);
-        if (!response.ok) {
-          throw new Error(`Prediction API returned ${response.status}`);
+        let rows = [];
+        try {
+          rows = await fetchFromBase(API_URL);
+        } catch (localErr) {
+          if (API_URL.includes("localhost")) {
+            rows = await fetchFromBase(PROD_API_URL);
+          } else {
+            throw localErr;
+          }
         }
-
-        const result = await response.json();
-        const rows = Array.isArray(result)
-          ? result
-          : result?.predictions || result?.rows || result?.data || [];
 
         if (mounted) {
           setPredictions(Array.isArray(rows) ? rows : []);
@@ -261,19 +319,28 @@ export default function CabuyaoheatmapPage() {
     return grouped;
   }, [predictions]);
 
+  useEffect(() => {
+    lookupRef.current = barangayLookup;
+  }, [barangayLookup]);
+
   const geojson = useMemo(() => cabuyaoGeojson, []);
+  const inverseMaskGeojson = useMemo(
+    () => buildCabuyaoInverseMask(geojson),
+    [geojson]
+  );
 
   const barangays = useMemo(() => {
     if (!geojson?.features) return [];
 
     return geojson.features
-      .map((feature) => {
+      .map((feature, idx) => {
         const name = getBarangayName(feature);
         const key = normalizeName(name);
         const data = barangayLookup[key];
 
         return {
           feature,
+          featureId: idx + 1,
           name,
           key,
           actualGap: data?.actualGap || 0,
@@ -331,56 +398,78 @@ export default function CabuyaoheatmapPage() {
     };
   }, [barangays]);
 
-  function getStyle(feature) {
-    const name = getBarangayName(feature);
-    const key = normalizeName(name);
-    const data = barangayLookup[key];
-    const status = data?.status || "noData";
-    const color = COLORS[status];
+  // Enrich GeoJSON features with per-barangay legend colors and 3D heights
+  const enrichedGeojson = useMemo(() => {
+    const features = geojson?.features || [];
+    const maxMetricVal = Math.max(
+      1,
+      ...features.map((f) => {
+        const key = normalizeName(getBarangayName(f));
+        const d = barangayLookup[key];
+        if (!d) return 0;
+        return heightMetric === "forecastedRevenue"
+          ? d.forecastedRevenue
+          : d.actualGap;
+      })
+    );
 
     return {
-      fillColor: color.fill,
-      color: color.border,
-      weight: 1.5,
-      opacity: 1,
-      fillOpacity: 0.55,
-      lineJoin: "round",
-      lineCap: "round",
+      type: "FeatureCollection",
+      features: features.map((feature, idx) => {
+        const name = getBarangayName(feature);
+        const key = normalizeName(name);
+        const data = barangayLookup[key];
+        const status = data?.status || "noData";
+        const color = COLORS[status];
+        const matchesFilter = statusFilter === "ALL" || status === statusFilter;
+        const isSelected = selectedKey === key;
+
+        const rawMetric = data
+          ? heightMetric === "forecastedRevenue"
+            ? data.forecastedRevenue
+            : data.actualGap
+          : 0;
+
+        const normalizedRatio = Math.max(0, rawMetric / maxMetricVal);
+        const computed3DHeight = !matchesFilter
+          ? 25
+          : status === "noData"
+          ? 120
+          : Math.round(180 + Math.pow(normalizedRatio, 0.8) * 1420);
+
+        return {
+          ...feature,
+          id: idx + 1,
+          properties: {
+            ...(feature.properties || {}),
+            _displayName: name,
+            _key: key,
+            _status: status,
+            _fill2D: isSelected ? "#60a5fa" : color.fill,
+            _fill3D: isSelected ? "#2563eb" : color.extrusion,
+            _borderColor: isSelected ? "#1e3a8a" : color.border,
+            _height: is3D ? computed3DHeight : 0,
+            _opacity2D: matchesFilter ? 0.65 : 0.15,
+            _opacity3D: matchesFilter ? 0.88 : 0.18,
+            _lineWidth: isSelected ? 3.5 : 2,
+          },
+        };
+      }),
     };
-  }
+  }, [geojson, barangayLookup, statusFilter, is3D, heightMetric, selectedKey]);
 
-  function onEachBarangay(feature, layer) {
-    const name = getBarangayName(feature);
-    const key = normalizeName(name);
-    const data = barangayLookup[key];
+  useEffect(() => {
+    enrichedRef.current = enrichedGeojson;
+  }, [enrichedGeojson]);
 
-    layer.on({
-      mouseover: (event) => {
-        const target = event.target;
-        const st = data?.status || "noData";
-        target.setStyle({
-          weight: 3.5,
-          color: COLORS[st].border,
-          fillColor: COLORS[st].fill,
-          fillOpacity: 0.75,
-        });
-        if (target.bringToFront) target.bringToFront();
-      },
-      mouseout: (event) => {
-        event.target.setStyle(getStyle(feature));
-      },
-    });
-
+  const buildTooltipHTML = useCallback((name, key) => {
+    const data = lookupRef.current[key];
     if (!data) {
-      layer.bindTooltip(
-        `<div style="min-width:190px;font-family:Inter,Arial,sans-serif;">
-          <div style="font-size:15px;font-weight:700;margin-bottom:8px;color:#111827;">${name}</div>
-          <div style="display:inline-block;padding:4px 8px;border-radius:999px;background:#f1f5f9;color:#475569;font-size:11px;font-weight:700;margin-bottom:8px;">NO DATA</div>
-          <div style="font-size:12.5px;color:#334155;font-weight:500;">No prediction data is currently available for this barangay.</div>
-        </div>`,
-        { sticky: true, direction: "top", opacity: 1 }
-      );
-      return;
+      return `<div style="min-width:195px;font-family:Inter,Arial,sans-serif;padding:2px;">
+        <div style="font-size:15px;font-weight:800;margin-bottom:6px;color:#0f172a;">${name}</div>
+        <div style="display:inline-block;padding:3px 8px;border-radius:999px;background:#f1f5f9;color:#475569;font-size:10.5px;font-weight:800;margin-bottom:6px;">NO DATA</div>
+        <div style="font-size:12px;color:#334155;font-weight:500;">No prediction data is currently available for this barangay.</div>
+      </div>`;
     }
 
     const status = data.status || "noData";
@@ -390,36 +479,336 @@ export default function CabuyaoheatmapPage() {
         ? `${Math.round(data.performance)}%`
         : "N/A";
 
-    layer.bindTooltip(
-      `<div style="min-width:235px;font-family:Inter,Arial,sans-serif;padding:4px;">
-        <div style="font-size:16px;font-weight:800;color:#111827;margin-bottom:6px;">${name}</div>
-        <div style="display:inline-block;padding:3px 9px;border-radius:999px;background:${statusColor.badge};color:${statusColor.text};font-size:10.5px;font-weight:800;margin-bottom:10px;">${statusColor.label}</div>
-        <div style="border-top:1px solid #e5e7eb;padding-top:8px;">
-          <div style="display:flex;justify-content:space-between;margin-bottom:5px;font-size:12.5px;">
-            <span style="color:#475569;font-weight:600;">Performance</span>
-            <strong style="color:#111827;">${performance}</strong>
-          </div>
-          <div style="display:flex;justify-content:space-between;margin-bottom:5px;font-size:12.5px;">
-            <span style="color:#475569;font-weight:600;">Actual Tax Gap</span>
-            <strong style="color:${statusColor.text};">${formatMoney(data.actualGap)}</strong>
-          </div>
-          <div style="display:flex;justify-content:space-between;margin-bottom:5px;font-size:12.5px;">
-            <span style="color:#475569;font-weight:600;">Forecasted Revenue</span>
-            <strong style="color:#111827;">${formatMoney(data.forecastedRevenue)}</strong>
-          </div>
-          <div style="display:flex;justify-content:space-between;font-size:12.5px;">
-            <span style="color:#475569;font-weight:600;">Actual Collected</span>
-            <strong style="color:#111827;">${formatMoney(data.actualCollected)}</strong>
-          </div>
+    return `<div style="min-width:235px;font-family:Inter,Arial,sans-serif;padding:3px;">
+      <div style="font-size:15.5px;font-weight:800;color:#0f172a;margin-bottom:5px;">${name}</div>
+      <div style="display:inline-block;padding:3px 9px;border-radius:999px;background:${statusColor.badge};color:${statusColor.text};font-size:10.5px;font-weight:800;margin-bottom:9px;">${statusColor.label}</div>
+      <div style="border-top:1px solid #e2e8f0;padding-top:7px;">
+        <div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:12px;">
+          <span style="color:#475569;font-weight:600;">Performance</span>
+          <strong style="color:#0f172a;">${performance}</strong>
         </div>
-      </div>`,
-      { sticky: true, direction: "top", opacity: 1 }
+        <div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:12px;">
+          <span style="color:#475569;font-weight:600;">Actual Tax Gap</span>
+          <strong style="color:${statusColor.text};">${formatMoney(data.actualGap)}</strong>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:12px;">
+          <span style="color:#475569;font-weight:600;">Forecasted Revenue</span>
+          <strong style="color:#0f172a;">${formatMoney(data.forecastedRevenue)}</strong>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;">
+          <span style="color:#475569;font-weight:600;">Actual Collected</span>
+          <strong style="color:#0f172a;">${formatMoney(data.actualCollected)}</strong>
+        </div>
+      </div>
+    </div>`;
+  }, []);
+
+  // Initialize MapLibre GL Map automatically zoomed onto Cabuyao
+  useEffect(() => {
+    if (!mapContainerRef.current || mapRef.current) return;
+
+    const initialBounds = getCollectionBounds(geojson);
+
+    const map = new maplibregl.Map({
+      container: mapContainerRef.current,
+      style: {
+        version: 8,
+        sources: {
+          "osm-tiles": {
+            type: "raster",
+            tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+            tileSize: 256,
+            maxzoom: 19,
+            attribution: "&copy; OpenStreetMap contributors",
+          },
+        },
+        layers: [
+          {
+            id: "osm-basemap",
+            type: "raster",
+            source: "osm-tiles",
+            paint: {
+              "raster-saturation": -0.35,
+              "raster-brightness-min": 0.1,
+              "raster-opacity": 0.92,
+            },
+          },
+        ],
+      },
+      bounds: !initialBounds.isEmpty() ? initialBounds : undefined,
+      fitBoundsOptions: {
+        padding: { top: 55, bottom: 35, left: 30, right: 30 },
+        pitch: DEFAULT_3D_PITCH,
+        bearing: DEFAULT_3D_BEARING,
+        maxZoom: 14,
+      },
+      minZoom: 10.5,
+      maxZoom: 19,
+      maxPitch: 75,
+      antialias: true,
+    });
+
+    map.addControl(
+      new maplibregl.NavigationControl({
+        visualizePitch: true,
+        showCompass: true,
+        showZoom: true,
+      }),
+      "top-right"
     );
-  }
+
+    const popup = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 14,
+      maxWidth: "280px",
+    });
+    popupRef.current = popup;
+
+    map.on("load", () => {
+      const initialData = enrichedRef.current || geojson;
+
+      // Dim cities outside Cabuyao just like the deployed view
+      map.addSource("cabuyao-outside-mask", {
+        type: "geojson",
+        data: inverseMaskGeojson,
+      });
+
+      map.addLayer({
+        id: "cabuyao-outside-fade",
+        type: "fill",
+        source: "cabuyao-outside-mask",
+        paint: {
+          "fill-color": "#f8fafc",
+          "fill-opacity": 0.84,
+        },
+      });
+
+      // Cabuyao 18 barangays source
+      map.addSource("cabuyao-barangays", {
+        type: "geojson",
+        data: initialData,
+      });
+
+      // 1. Flat per-barangay legend highlight fill (always visible in 2D and as base in 3D)
+      map.addLayer({
+        id: "cabuyao-2d-fill",
+        type: "fill",
+        source: "cabuyao-barangays",
+        paint: {
+          "fill-color": [
+            "case",
+            ["boolean", ["feature-state", "hover"], false],
+            "#93c5fd",
+            ["get", "_fill2D"],
+          ],
+          "fill-opacity": ["get", "_opacity2D"],
+        },
+      });
+
+      // 2. Per-barangay colored borders matching the legend
+      map.addLayer({
+        id: "cabuyao-borders",
+        type: "line",
+        source: "cabuyao-barangays",
+        layout: {
+          "line-join": "round",
+          "line-cap": "round",
+        },
+        paint: {
+          "line-color": [
+            "case",
+            ["boolean", ["feature-state", "hover"], false],
+            "#0f172a",
+            ["get", "_borderColor"],
+          ],
+          "line-width": [
+            "case",
+            ["boolean", ["feature-state", "hover"], false],
+            3.5,
+            ["get", "_lineWidth"],
+          ],
+          "line-opacity": 1,
+        },
+      });
+
+      // 3. 3D Extruded Barangay Columns
+      map.addLayer({
+        id: "cabuyao-3d-extrusion",
+        type: "fill-extrusion",
+        source: "cabuyao-barangays",
+        paint: {
+          "fill-extrusion-color": [
+            "case",
+            ["boolean", ["feature-state", "hover"], false],
+            "#2563eb",
+            ["get", "_fill3D"],
+          ],
+          "fill-extrusion-height": ["get", "_height"],
+          "fill-extrusion-base": 0,
+          "fill-extrusion-opacity": ["get", "_opacity3D"],
+          "fill-extrusion-vertical-gradient": true,
+        },
+      });
+
+      // Force crisp zoom onto Cabuyao after container layout settles
+      map.resize();
+      if (!initialBounds.isEmpty()) {
+        map.fitBounds(initialBounds, {
+          padding: { top: 55, bottom: 35, left: 30, right: 30 },
+          pitch: DEFAULT_3D_PITCH,
+          bearing: DEFAULT_3D_BEARING,
+          maxZoom: 14,
+          duration: 0,
+        });
+      }
+
+      const handleMouseMove = (e) => {
+        if (!e.features || e.features.length === 0) return;
+        map.getCanvas().style.cursor = "pointer";
+
+        const feat = e.features[0];
+        const fid = feat.id;
+        if (hoveredIdRef.current !== null && hoveredIdRef.current !== fid) {
+          map.setFeatureState(
+            { source: "cabuyao-barangays", id: hoveredIdRef.current },
+            { hover: false }
+          );
+        }
+        if (fid !== undefined && fid !== null) {
+          hoveredIdRef.current = fid;
+          map.setFeatureState(
+            { source: "cabuyao-barangays", id: fid },
+            { hover: true }
+          );
+        }
+
+        const props = feat.properties || {};
+        const name = props._displayName || getBarangayName(feat);
+        const key = props._key || normalizeName(name);
+
+        popup
+          .setLngLat(e.lngLat)
+          .setHTML(buildTooltipHTML(name, key))
+          .addTo(map);
+      };
+
+      const handleMouseLeave = () => {
+        map.getCanvas().style.cursor = "";
+        if (hoveredIdRef.current !== null) {
+          map.setFeatureState(
+            { source: "cabuyao-barangays", id: hoveredIdRef.current },
+            { hover: false }
+          );
+          hoveredIdRef.current = null;
+        }
+        popup.remove();
+      };
+
+      const handleClick = (e) => {
+        if (!e.features || e.features.length === 0) return;
+        const feat = e.features[0];
+        const key = feat.properties?._key || normalizeName(getBarangayName(feat));
+        setSelectedKey((prev) => (prev === key ? null : key));
+      };
+
+      map.on("mousemove", "cabuyao-3d-extrusion", handleMouseMove);
+      map.on("mousemove", "cabuyao-2d-fill", handleMouseMove);
+      map.on("mouseleave", "cabuyao-3d-extrusion", handleMouseLeave);
+      map.on("mouseleave", "cabuyao-2d-fill", handleMouseLeave);
+      map.on("click", "cabuyao-3d-extrusion", handleClick);
+      map.on("click", "cabuyao-2d-fill", handleClick);
+
+      setMapReady(true);
+    });
+
+    mapRef.current = map;
+
+    return () => {
+      popup.remove();
+      map.remove();
+      mapRef.current = null;
+      setMapReady(false);
+    };
+  }, [geojson, inverseMaskGeojson, buildTooltipHTML]);
+
+  // Sync live prediction colors and 3D heights
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const src = map.getSource("cabuyao-barangays");
+    if (src && enrichedGeojson) {
+      src.setData(enrichedGeojson);
+    }
+  }, [enrichedGeojson, mapReady]);
+
+  // Toggle between 3D Extruded and 2D Flat while keeping Cabuyao auto-zoomed
+  const handleToggle3D = (next3D) => {
+    setIs3D(next3D);
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (map.getLayer("cabuyao-3d-extrusion")) {
+      map.setLayoutProperty(
+        "cabuyao-3d-extrusion",
+        "visibility",
+        next3D ? "visible" : "none"
+      );
+    }
+
+    const bounds = getCollectionBounds(geojson);
+    if (!bounds.isEmpty()) {
+      map.fitBounds(bounds, {
+        padding: { top: 55, bottom: 35, left: 30, right: 30 },
+        pitch: next3D ? DEFAULT_3D_PITCH : 0,
+        bearing: next3D ? DEFAULT_3D_BEARING : 0,
+        maxZoom: 14,
+        duration: 650,
+      });
+    }
+  };
+
+  const handleResetView = () => {
+    setSelectedKey(null);
+    const map = mapRef.current;
+    if (!map) return;
+    const bounds = getCollectionBounds(geojson);
+    if (!bounds.isEmpty()) {
+      map.fitBounds(bounds, {
+        padding: { top: 55, bottom: 35, left: 30, right: 30 },
+        pitch: is3D ? DEFAULT_3D_PITCH : 0,
+        bearing: is3D ? DEFAULT_3D_BEARING : 0,
+        maxZoom: 14,
+        duration: 750,
+      });
+    }
+  };
+
+  const handleFocusBarangay = (item) => {
+    const isSame = selectedKey === item.key;
+    setSelectedKey(isSame ? null : item.key);
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (isSame) {
+      handleResetView();
+      return;
+    }
+
+    const bounds = getFeatureBounds(item.feature);
+    if (!bounds.isEmpty()) {
+      map.fitBounds(bounds, {
+        padding: { top: 80, bottom: 80, left: 80, right: 80 },
+        pitch: is3D ? 55 : 0,
+        maxZoom: 15,
+        duration: 800,
+      });
+    }
+  };
 
   return (
     <div>
-      {/* SECTION 1: KEY PERFORMANCE STATISTICS OVERVIEW (3x2 Grid with Hover Covers) */}
+      {/* SECTION 1: KEY PERFORMANCE STATISTICS OVERVIEW */}
       <div
         style={{
           background: "#ffffff",
@@ -504,7 +893,7 @@ export default function CabuyaoheatmapPage() {
         </div>
       </div>
 
-      {/* SECTION 2: CABUYAO TAX GAP ANALYSIS & BARANGAY BREAKDOWN (SIDE-BY-SIDE) */}
+      {/* SECTION 2: CABUYAO TAX GAP ANALYSIS & BARANGAY BREAKDOWN */}
       <div
         style={{
           background: "#ffffff",
@@ -544,8 +933,7 @@ export default function CabuyaoheatmapPage() {
                 fontWeight: 500,
               }}
             >
-              Interactive heatmap view alongside granular barangay tax
-              predictions.
+              Interactive 2D &amp; 3D heatmap (right-drag or Ctrl+drag to tilt/rotate) alongside granular barangay predictions.
             </p>
           </div>
 
@@ -586,60 +974,118 @@ export default function CabuyaoheatmapPage() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "minmax(380px, 48%) 1fr",
-            minHeight: 680,
+            gridTemplateColumns: "minmax(420px, 50%) 1fr",
+            minHeight: 700,
           }}
         >
-          {/* LEFT: LEAFLET MAP */}
+          {/* LEFT: MAPLIBRE GL 2D/3D MAP */}
           <div
             style={{
               borderRight: "1px solid #e2e8f0",
               position: "relative",
-              minHeight: 680,
+              minHeight: 700,
               isolation: "isolate",
+              background: "#f8fafc",
             }}
           >
-            <MapContainer
-              center={[14.275, 121.125]}
-              zoom={12}
-              scrollWheelZoom={true}
-              zoomControl={false}
+            {/* FLOATING 3D / 2D & EXTRUSION CONTROLS */}
+            <div
               style={{
-                height: "100%",
-                minHeight: 680,
-                width: "100%",
-                background: "#f8fafc",
+                position: "absolute",
+                top: 12,
+                left: 12,
+                zIndex: 10,
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 6,
+                background: "rgba(255, 255, 255, 0.95)",
+                backdropFilter: "blur(6px)",
+                padding: 6,
+                borderRadius: 10,
+                border: "1px solid #cbd5e1",
+                boxShadow: "0 4px 12px rgba(15, 23, 42, 0.08)",
               }}
             >
-              <TileLayer
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                attribution="&copy; OpenStreetMap contributors"
-                maxZoom={19}
-              />
-
-              <GeoJSON
-                data={cabuyaoMask}
-                interactive={false}
+              <button
+                type="button"
+                onClick={() => handleToggle3D(true)}
                 style={{
-                  fillColor: "#f8fafc",
-                  fillOpacity: 0.92,
-                  color: "#f8fafc",
-                  weight: 0,
-                  opacity: 0,
-                  fillRule: "evenodd",
+                  padding: "5px 10px",
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  borderRadius: 6,
+                  border: "none",
+                  cursor: "pointer",
+                  background: is3D ? "#2563eb" : "transparent",
+                  color: is3D ? "#ffffff" : "#334155",
                 }}
-              />
+              >
+                3D Extruded
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggle3D(false)}
+                style={{
+                  padding: "5px 10px",
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  borderRadius: 6,
+                  border: "none",
+                  cursor: "pointer",
+                  background: !is3D ? "#2563eb" : "transparent",
+                  color: !is3D ? "#ffffff" : "#334155",
+                }}
+              >
+                2D Flat
+              </button>
 
-              <GeoJSON
-                key={`cabuyao-${loading ? "loading" : "ready"}-${predictions.length}-${Object.keys(barangayLookup).length}`}
-                data={geojson}
-                style={getStyle}
-                onEachFeature={onEachBarangay}
-              />
+              {is3D && (
+                <select
+                  value={heightMetric}
+                  onChange={(e) => setHeightMetric(e.target.value)}
+                  title="3D Column Height Metric"
+                  style={{
+                    padding: "4px 8px",
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    borderRadius: 6,
+                    border: "1px solid #cbd5e1",
+                    background: "#f8fafc",
+                    color: "#0f172a",
+                    cursor: "pointer",
+                  }}
+                >
+                  <option value="actualGap">Height: Tax Gap</option>
+                  <option value="forecastedRevenue">Height: Forecast</option>
+                </select>
+              )}
 
-              <ZoomControl position="topright" />
-              <FitBounds geojson={geojson} />
-            </MapContainer>
+              <button
+                type="button"
+                onClick={handleResetView}
+                style={{
+                  padding: "5px 9px",
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  borderRadius: 6,
+                  border: "1px solid #cbd5e1",
+                  background: "#ffffff",
+                  color: "#334155",
+                  cursor: "pointer",
+                }}
+              >
+                Reset View
+              </button>
+            </div>
+
+            <div
+              ref={mapContainerRef}
+              style={{
+                width: "100%",
+                height: "100%",
+                minHeight: 700,
+              }}
+            />
           </div>
 
           {/* RIGHT: BARANGAY BREAKDOWN TABLE */}
@@ -706,13 +1152,21 @@ export default function CabuyaoheatmapPage() {
                 <tbody>
                   {filteredBarangays.map((item) => {
                     const statusColor = COLORS[item.status];
+                    const isSelected = selectedKey === item.key;
                     return (
-                      <tr key={item.key}>
+                      <tr
+                        key={item.key}
+                        onClick={() => handleFocusBarangay(item)}
+                        style={{
+                          cursor: "pointer",
+                          background: isSelected ? "#eff6ff" : "transparent",
+                        }}
+                      >
                         <td
                           style={{
                             ...tdStyle,
                             fontWeight: 700,
-                            color: "#0f172a",
+                            color: isSelected ? "#1d4ed8" : "#0f172a",
                           }}
                         >
                           {item.name}
