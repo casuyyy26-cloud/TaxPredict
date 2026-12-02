@@ -50,7 +50,6 @@ def build_database_url():
         try:
             return make_url(url)
         except Exception:
-            # Safely parse URLs whose passwords contain unencoded '@', '#', ':', or '/'
             if "://" in url and "@" in url:
                 _, rest = url.split("://", 1)
                 auth_part, host_part = rest.rsplit("@", 1)
@@ -127,7 +126,7 @@ def get_engine():
 # ROLE & PERMISSION DEFAULTS (HEAD OF OFFICE, PERSONNEL, VIEWER)
 # ------------------------------------------------------------------
 DEFAULT_ROLE_PERMISSIONS = {
-    "head_of_office": ["analytics", "districts", "ingestion", "heatmap", "reports", "about", "accounts"],
+    "head_of_office": ["analytics", "districts", "ingestion", "heatmap", "reports", "personnel", "accounts", "about"],
     "personnel": ["analytics", "districts", "ingestion", "heatmap", "reports", "about"],
     "viewer": ["analytics", "districts", "heatmap", "about"],
 }
@@ -156,19 +155,27 @@ def normalize_business_status_value(val):
     return "RENEW"
 
 
+def _extract_permissions(data):
+    """Extracts the exact list of allowed module IDs submitted by the frontend."""
+    for key in ("allowed_pages", "permissions", "allowed_modules", "allowed_views", "modules", "page_names", "pages"):
+        if key in data and isinstance(data[key], list):
+            return [str(p).strip() for p in data[key] if str(p).strip()]
+    return None
+
+
 def _get_users_schema(conn):
-    """Detects whether users table uses user_id or id and which columns exist."""
+    """Detects primary key (user_id vs id), available columns, and nullability."""
     global _users_schema
     if _users_schema is not None:
         return _users_schema
 
-    cols = set(
-        conn.execute(
-            text("SELECT column_name FROM information_schema.columns WHERE table_name = 'users'")
-        ).scalars().all()
-    )
+    rows = conn.execute(
+        text("SELECT column_name, is_nullable FROM information_schema.columns WHERE table_name = 'users'")
+    ).mappings().all()
+
+    cols = {r["column_name"]: (r["is_nullable"] == "YES") for r in rows}
     pk_col = "user_id" if "user_id" in cols else "id"
-    _users_schema = {"pk": pk_col, "cols": cols}
+    _users_schema = {"pk": pk_col, "cols": set(cols.keys()), "nullable": cols}
     return _users_schema
 
 
@@ -312,25 +319,33 @@ def login():
 
         # Passwordless direct read-only access for Viewers
         if requested_role == "viewer":
+            viewer_perms = DEFAULT_ROLE_PERMISSIONS["viewer"]
+            viewer_user = {
+                "id": 0,
+                "user_id": 0,
+                "role": "viewer",
+                "username": "viewer",
+                "full_name": "Public Viewer",
+                "fullName": "Public Viewer",
+                "email": "",
+                "employee_id": "VIEWER",
+                "position": "Public / Read-Only Viewer",
+                "barangay": "All",
+                "allowed_pages": viewer_perms,
+                "permissions": viewer_perms,
+            }
             return jsonify({
                 "status": "success",
                 "role": "viewer",
-                "user": {
-                    "user_id": 0,
-                    "role": "viewer",
-                    "full_name": "Public Viewer",
-                    "email": "",
-                    "employee_id": "VIEWER",
-                    "position": "Public / Read-Only Viewer",
-                    "barangay": "All",
-                    "permissions": DEFAULT_ROLE_PERMISSIONS["viewer"],
-                },
+                "allowed_pages": viewer_perms,
+                "permissions": viewer_perms,
+                "user": viewer_user,
             }), 200
 
         if not identifier or not password:
             return jsonify({
                 "status": "error",
-                "message": "Please enter your Employee ID / Email and password.",
+                "message": "Please enter your Username / Employee ID / Email and password.",
             }), 400
 
         with get_engine().begin() as conn:
@@ -339,12 +354,12 @@ def login():
             cols = schema["cols"]
 
             match_clauses = []
-            if "email" in cols:
-                match_clauses.append("LOWER(email) = LOWER(:ident)")
-            if "employee_id" in cols:
-                match_clauses.append("LOWER(employee_id) = LOWER(:ident)")
             if "username" in cols:
                 match_clauses.append("LOWER(username) = LOWER(:ident)")
+            if "employee_id" in cols:
+                match_clauses.append("LOWER(employee_id) = LOWER(:ident)")
+            if "email" in cols:
+                match_clauses.append("LOWER(email) = LOWER(:ident)")
 
             user = conn.execute(
                 text(f"SELECT * FROM users WHERE {' OR '.join(match_clauses)} LIMIT 1"),
@@ -352,13 +367,13 @@ def login():
             ).mappings().first()
 
             if not user or not check_password_hash(user["password_hash"], password):
-                return jsonify({"status": "error", "message": "Invalid Employee ID/Email or password."}), 401
+                return jsonify({"status": "error", "message": "Invalid credentials."}), 401
 
             actual_role = normalize_role(user.get("role"))
             if actual_role == "viewer":
                 return jsonify({
                     "status": "error",
-                    "message": "Viewer accounts are deprecated. Select the Viewer tab for direct read-only access.",
+                    "message": "Viewer accounts are deprecated. Select Viewer on sign-in for direct read-only access.",
                 }), 403
 
             if requested_role and requested_role != actual_role:
@@ -375,22 +390,32 @@ def login():
             uid = user[pk]
             permissions = _get_user_permissions(conn, uid, actual_role)
 
+        resolved_username = user.get("username") or user.get("employee_id") or user.get("email") or identifier
+        resolved_full_name = user.get("full_name") or resolved_username
+
+        user_payload = {
+            "id": uid,
+            "user_id": uid,
+            "role": actual_role,
+            "username": resolved_username,
+            "full_name": resolved_full_name,
+            "fullName": resolved_full_name,
+            "email": user.get("email") or "",
+            "employee_id": user.get("employee_id") or resolved_username,
+            "position": user.get("position") or ("Head of Office" if actual_role == "head_of_office" else "BPLO Personnel"),
+            "barangay": user.get("barangay") or "",
+            "address": user.get("address") or "",
+            "postal_code": user.get("postal_code") or "4025",
+            "allowed_pages": permissions,
+            "permissions": permissions,
+        }
+
         return jsonify({
             "status": "success",
             "role": actual_role,
-            "user": {
-                "user_id": uid,
-                "id": uid,
-                "role": actual_role,
-                "full_name": user.get("full_name") or user.get("username") or "Staff User",
-                "email": user.get("email") or "",
-                "employee_id": user.get("employee_id") or "",
-                "position": user.get("position") or ("Head of Office" if actual_role == "head_of_office" else "Personnel"),
-                "barangay": user.get("barangay") or "",
-                "address": user.get("address") or "",
-                "postal_code": user.get("postal_code") or "4025",
-                "permissions": permissions,
-            },
+            "allowed_pages": permissions,
+            "permissions": permissions,
+            "user": user_payload,
         }), 200
     except Exception as e:
         app.logger.exception("Login failed")
@@ -399,65 +424,88 @@ def login():
 
 @app.route("/api/register", methods=["POST"])
 def register():
-    """Creates a Head of Office or Personnel account (Viewers do not need accounts)."""
+    """Creates a Head of Office or Personnel account with strict module permissions."""
     try:
         data = request.get_json(silent=True) or {}
         role = normalize_role(data.get("role", "personnel"))
         if role == "viewer":
             return jsonify({
                 "status": "error",
-                "message": "Viewers do not need an account. Select Viewer on the sign-in page for direct read-only access.",
+                "message": "Viewers do not need an account. Select Viewer on sign-in for direct read-only access.",
             }), 400
 
-        full_name = (data.get("full_name") or "").strip()
-        email = (data.get("email") or "").strip().lower()
+        full_name = (data.get("full_name") or data.get("name") or "").strip()
+        raw_username = (data.get("username") or data.get("employee_id") or "").strip()
+        raw_email = (data.get("email") or "").strip().lower()
         password = data.get("password") or ""
-        employee_id = (data.get("employee_id") or "").strip() or None
         position = (data.get("position") or ("Head of Office" if role == "head_of_office" else "BPLO Personnel")).strip()
         barangay = (data.get("barangay") or "").strip()
         address = (data.get("address") or "").strip()
         postal_code = (data.get("postal_code") or "4025").strip()
 
-        if not full_name or not email or not password:
-            return jsonify({"status": "error", "message": "Full name, email, and password are required."}), 400
+        if not full_name or not (raw_username or raw_email) or not password:
+            return jsonify({
+                "status": "error",
+                "message": "Full Name, Username/Email, and Password are required.",
+            }), 400
 
         if len(password) < 6:
             return jsonify({"status": "error", "message": "Password must be at least 6 characters."}), 400
+
+        username_val = raw_username or raw_email
 
         with get_engine().begin() as conn:
             schema = _get_users_schema(conn)
             pk = schema["pk"]
             cols = schema["cols"]
+            nullable = schema["nullable"]
 
-            # Check duplicate email safely without untyped NULL parameters
-            existing_email = conn.execute(
-                text(f"SELECT {pk} FROM users WHERE LOWER(email) = LOWER(:email) LIMIT 1"),
-                {"email": email},
-            ).first()
-            if existing_email:
-                return jsonify({"status": "error", "message": "An account with this Email already exists."}), 409
-
-            if employee_id and "employee_id" in cols:
-                existing_emp = conn.execute(
-                    text(f"SELECT {pk} FROM users WHERE LOWER(employee_id) = LOWER(:emp_id) LIMIT 1"),
-                    {"emp_id": employee_id},
+            # Check duplicate username / employee_id safely
+            if "username" in cols:
+                dup_user = conn.execute(
+                    text(f"SELECT {pk} FROM users WHERE LOWER(username) = LOWER(:uname) LIMIT 1"),
+                    {"uname": username_val},
                 ).first()
-                if existing_emp:
-                    return jsonify({"status": "error", "message": "An account with this Employee ID already exists."}), 409
+                if dup_user:
+                    return jsonify({"status": "error", "message": "This Username is already taken."}), 409
+
+            if "employee_id" in cols and username_val:
+                dup_emp = conn.execute(
+                    text(f"SELECT {pk} FROM users WHERE LOWER(employee_id) = LOWER(:emp_id) LIMIT 1"),
+                    {"emp_id": username_val},
+                ).first()
+                if dup_emp:
+                    return jsonify({"status": "error", "message": "This Employee ID / Username already exists."}), 409
+
+            # Handle optional email safely whether users.email is nullable or NOT NULL
+            if raw_email:
+                email_to_store = raw_email
+            elif nullable.get("email", True):
+                email_to_store = None
+            else:
+                safe_slug = "".join(ch for ch in username_val.lower() if ch.isalnum() or ch in "._-") or "staff"
+                email_to_store = f"{safe_slug}@cabuyao.local"
+
+            if email_to_store and "email" in cols:
+                dup_email = conn.execute(
+                    text(f"SELECT {pk} FROM users WHERE LOWER(email) = LOWER(:email) LIMIT 1"),
+                    {"email": email_to_store},
+                ).first()
+                if dup_email:
+                    return jsonify({"status": "error", "message": "An account with this Email already exists."}), 409
 
             insert_data = {
                 "role": role,
                 "full_name": full_name,
-                "email": email,
+                "username": username_val,
+                "email": email_to_store,
                 "password_hash": generate_password_hash(password),
                 "address": address,
                 "postal_code": postal_code,
                 "barangay": barangay,
-                "employee_id": employee_id,
+                "employee_id": username_val,
                 "position": position,
             }
-            if "username" in cols:
-                insert_data["username"] = employee_id or email
 
             valid_cols = [c for c in insert_data.keys() if c in cols]
             col_list = ", ".join(valid_cols)
@@ -468,23 +516,31 @@ def register():
                 {c: insert_data[c] for c in valid_cols},
             ).scalar()
 
-            requested_perms = data.get("permissions") or DEFAULT_ROLE_PERMISSIONS.get(role, DEFAULT_ROLE_PERMISSIONS["personnel"])
+            extracted_perms = _extract_permissions(data)
+            requested_perms = (
+                extracted_perms
+                if extracted_perms is not None
+                else DEFAULT_ROLE_PERMISSIONS.get(role, DEFAULT_ROLE_PERMISSIONS["personnel"])
+            )
             saved_perms = _set_user_permissions(conn, new_user_id, requested_perms)
 
         return jsonify({
             "status": "success",
             "message": "Account created successfully.",
             "user": {
-                "user_id": new_user_id,
                 "id": new_user_id,
+                "user_id": new_user_id,
                 "role": role,
+                "username": username_val,
                 "full_name": full_name,
-                "email": email,
-                "employee_id": employee_id,
+                "fullName": full_name,
+                "email": raw_email,
+                "employee_id": username_val,
                 "position": position,
                 "barangay": barangay,
                 "address": address,
                 "postal_code": postal_code,
+                "allowed_pages": saved_perms,
                 "permissions": saved_perms,
             },
         }), 201
@@ -494,7 +550,7 @@ def register():
 
 @app.route("/api/users", methods=["GET"])
 def list_users():
-    """Returns all Head of Office and Personnel accounts and their page permissions."""
+    """Returns all Head of Office and Personnel accounts and their allowed modules."""
     try:
         with get_engine().begin() as conn:
             schema = _get_users_schema(conn)
@@ -514,16 +570,24 @@ def list_users():
             u_dict = dict(u)
             u_dict.pop("password_hash", None)
             uid = u_dict[pk]
-            u_dict["user_id"] = uid
-            u_dict["id"] = uid
             norm_role = normalize_role(u_dict.get("role"))
             if norm_role == "viewer":
                 continue
-            u_dict["role"] = norm_role
-            u_dict["permissions"] = perms_by_user.get(
+
+            resolved_username = u_dict.get("username") or u_dict.get("employee_id") or u_dict.get("email") or f"user_{uid}"
+            user_perms = perms_by_user.get(
                 uid,
                 DEFAULT_ROLE_PERMISSIONS.get(norm_role, DEFAULT_ROLE_PERMISSIONS["personnel"]),
             )
+
+            u_dict["id"] = uid
+            u_dict["user_id"] = uid
+            u_dict["role"] = norm_role
+            u_dict["username"] = resolved_username
+            if str(u_dict.get("email") or "").endswith("@cabuyao.local"):
+                u_dict["email"] = ""
+            u_dict["allowed_pages"] = user_perms
+            u_dict["permissions"] = user_perms
             users_list.append(u_dict)
 
         return jsonify({"status": "success", "users": users_list}), 200
@@ -558,8 +622,9 @@ def update_user(user_id):
                 role = "personnel"
 
             full_name = (data.get("full_name") if "full_name" in data else existing.get("full_name")) or ""
-            email = (data.get("email") if "email" in data else existing.get("email")) or ""
-            employee_id = data.get("employee_id") if "employee_id" in data else existing.get("employee_id")
+            username = (data.get("username") if "username" in data else existing.get("username")) or existing.get("employee_id")
+            email = (data.get("email") if "email" in data else existing.get("email"))
+            employee_id = data.get("employee_id") if "employee_id" in data else (existing.get("employee_id") or username)
             position = data.get("position") if "position" in data else existing.get("position")
             barangay = data.get("barangay") if "barangay" in data else existing.get("barangay")
             address = data.get("address") if "address" in data else existing.get("address")
@@ -571,6 +636,7 @@ def update_user(user_id):
             update_data = {
                 "role": role,
                 "full_name": full_name,
+                "username": username,
                 "email": email,
                 "password_hash": password_hash,
                 "employee_id": employee_id,
@@ -587,8 +653,9 @@ def update_user(user_id):
                 {**{c: update_data[c] for c in valid_cols}, "uid": user_id},
             )
 
-            if "permissions" in data and isinstance(data["permissions"], list):
-                saved_perms = _set_user_permissions(conn, user_id, data["permissions"])
+            extracted_perms = _extract_permissions(data)
+            if extracted_perms is not None:
+                saved_perms = _set_user_permissions(conn, user_id, extracted_perms)
             else:
                 saved_perms = _get_user_permissions(conn, user_id, role)
 
@@ -596,16 +663,19 @@ def update_user(user_id):
             "status": "success",
             "message": "User account and permissions updated.",
             "user": {
-                "user_id": user_id,
                 "id": user_id,
+                "user_id": user_id,
                 "role": role,
+                "username": username,
                 "full_name": full_name,
-                "email": email,
+                "fullName": full_name,
+                "email": email or "",
                 "employee_id": employee_id,
                 "position": position,
                 "barangay": barangay,
                 "address": address,
                 "postal_code": postal_code,
+                "allowed_pages": saved_perms,
                 "permissions": saved_perms,
             },
         }), 200
