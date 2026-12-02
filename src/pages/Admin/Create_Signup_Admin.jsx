@@ -1,12 +1,14 @@
 import { useState, useEffect } from "react";
 import { UserPlus, Trash2, Shield, CheckSquare } from "lucide-react";
 import { useApp, API_URL, PAGE_DEFINITIONS } from "../../context/AppContext";
+import { useTheme } from "../../context/ThemeContext";
 import "../../index.css";
 
 const ASSIGNABLE_PAGES = PAGE_DEFINITIONS.filter((p) => p.personnelAssignable);
 
 export default function Create_Signup_Admin({ embedded = false }) {
   const { isHeadOfOffice, getAuthHeaders, setScreen } = useApp();
+  const { isDark } = useTheme();
 
   const [form, setForm] = useState({
     name: "",
@@ -126,13 +128,27 @@ export default function Create_Signup_Admin({ embedded = false }) {
     }
   };
 
+  const cardStyle = {
+    background: isDark ? "#383a40" : "#fff",
+    borderRadius: 12,
+    border: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
+    padding: 24,
+  };
+
+  const headingColor = isDark ? "#f2f3f5" : "#0f172a";
+  const mutedColor = isDark ? "#b5bac1" : "#64748b";
+  const labelColor = isDark ? "#dbdee1" : undefined;
+  const accentColor = isDark ? "#949cf7" : "#2563eb";
+  const subSurfaceBg = isDark ? "#2b2d31" : "#f8fafc";
+  const borderColor = isDark ? "#3f4147" : "#e2e8f0";
+
   if (embedded && !isHeadOfOffice) {
     return (
-      <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #e2e8f0", padding: 24 }}>
-        <div style={{ fontSize: 15, fontWeight: 700, color: "#dc2626" }}>
+      <div style={cardStyle}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: isDark ? "#fca5a5" : "#dc2626" }}>
           Restricted Access
         </div>
-        <p style={{ fontSize: 13, color: "#64748b", marginTop: 6 }}>
+        <p style={{ fontSize: 13, color: mutedColor, marginTop: 6 }}>
           Only the Head of Office can provision and manage BPLO Personnel accounts.
         </p>
       </div>
@@ -142,14 +158,14 @@ export default function Create_Signup_Admin({ embedded = false }) {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "1fr 1.2fr", gap: 20, alignItems: "start" }}>
       {/* Create Personnel Form */}
-      <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #e2e8f0", padding: 24 }}>
+      <div style={cardStyle}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-          <UserPlus size={18} color="#2563eb" />
-          <h2 style={{ fontSize: 16, fontWeight: 700, color: "#0f172a", margin: 0 }}>
+          <UserPlus size={18} color={accentColor} />
+          <h2 style={{ fontSize: 16, fontWeight: 700, color: headingColor, margin: 0 }}>
             Provision BPLO Personnel Account
           </h2>
         </div>
-        <p style={{ fontSize: 12.5, color: "#64748b", marginBottom: 20 }}>
+        <p style={{ fontSize: 12.5, color: mutedColor, marginBottom: 20 }}>
           Create role-scoped credentials and assign specific analytical or ingestion modules.
         </p>
 
@@ -161,7 +177,9 @@ export default function Create_Signup_Admin({ embedded = false }) {
           { name: "confirmPassword", label: "Confirm Password", type: "password", placeholder: "••••••••" },
         ].map((field) => (
           <div key={field.name} className="form-group">
-            <label className="form-label">{field.label}</label>
+            <label className="form-label" style={{ color: labelColor }}>
+              {field.label}
+            </label>
             <input
               type={field.type}
               name={field.name}
@@ -174,8 +192,11 @@ export default function Create_Signup_Admin({ embedded = false }) {
         ))}
 
         <div className="form-group">
-          <label className="form-label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <CheckSquare size={14} color="#2563eb" />
+          <label
+            className="form-label"
+            style={{ display: "flex", alignItems: "center", gap: 6, color: labelColor }}
+          >
+            <CheckSquare size={14} color={accentColor} />
             Allowed Modules
           </label>
           <div
@@ -184,9 +205,9 @@ export default function Create_Signup_Admin({ embedded = false }) {
               gridTemplateColumns: "1fr 1fr",
               gap: 8,
               padding: 12,
-              background: "#f8fafc",
+              background: subSurfaceBg,
               borderRadius: 8,
-              border: "1px solid #e2e8f0",
+              border: `1px solid ${borderColor}`,
             }}
           >
             {ASSIGNABLE_PAGES.map((page) => (
@@ -197,7 +218,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
                   alignItems: "center",
                   gap: 8,
                   fontSize: 12.5,
-                  color: "#334155",
+                  color: isDark ? "#dbdee1" : "#334155",
                   cursor: "pointer",
                 }}
               >
@@ -205,6 +226,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
                   type="checkbox"
                   checked={form.pages.includes(page.id)}
                   onChange={() => togglePage(page.id)}
+                  style={{ accentColor: isDark ? "#5865f2" : "#2563eb" }}
                 />
                 {page.label}
               </label>
@@ -216,7 +238,13 @@ export default function Create_Signup_Admin({ embedded = false }) {
           onClick={handleCreate}
           disabled={loading}
           className="btn-primary"
-          style={{ width: "100%", justifyContent: "center", padding: 11, marginTop: 8 }}
+          style={{
+            width: "100%",
+            justifyContent: "center",
+            padding: 11,
+            marginTop: 8,
+            ...(isDark ? { background: "#5865f2", borderColor: "#5865f2" } : {}),
+          }}
         >
           {loading ? "Creating account..." : "Create Personnel Account"}
         </button>
@@ -230,9 +258,9 @@ export default function Create_Signup_Admin({ embedded = false }) {
               marginTop: 10,
               padding: 9,
               borderRadius: 8,
-              border: "1px solid #cbd5e1",
-              background: "#fff",
-              color: "#334155",
+              border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
+              background: isDark ? "#2b2d31" : "#fff",
+              color: isDark ? "#dbdee1" : "#334155",
               fontSize: 12.5,
               cursor: "pointer",
             }}
@@ -248,9 +276,29 @@ export default function Create_Signup_Admin({ embedded = false }) {
               padding: "10px 12px",
               borderRadius: 8,
               fontSize: 12.5,
-              background: message.includes("✅") ? "#f0fdf4" : "#fef2f2",
-              border: `1px solid ${message.includes("✅") ? "#bbf7d0" : "#fecaca"}`,
-              color: message.includes("✅") ? "#15803d" : "#dc2626",
+              background: message.includes("✅")
+                ? isDark
+                  ? "#273832"
+                  : "#f0fdf4"
+                : isDark
+                ? "#3e292d"
+                : "#fef2f2",
+              border: `1px solid ${
+                message.includes("✅")
+                  ? isDark
+                    ? "#4ade80"
+                    : "#bbf7d0"
+                  : isDark
+                  ? "#f87171"
+                  : "#fecaca"
+              }`,
+              color: message.includes("✅")
+                ? isDark
+                  ? "#86efac"
+                  : "#15803d"
+                : isDark
+                ? "#fca5a5"
+                : "#dc2626",
             }}
           >
             {message}
@@ -259,23 +307,23 @@ export default function Create_Signup_Admin({ embedded = false }) {
       </div>
 
       {/* Active Office Accounts Directory */}
-      <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #e2e8f0", padding: 24 }}>
+      <div style={cardStyle}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-          <Shield size={18} color="#2563eb" />
-          <h3 style={{ fontSize: 16, fontWeight: 700, color: "#0f172a", margin: 0 }}>
+          <Shield size={18} color={accentColor} />
+          <h3 style={{ fontSize: 16, fontWeight: 700, color: headingColor, margin: 0 }}>
             BPLO Office Accounts
           </h3>
         </div>
-        <p style={{ fontSize: 12.5, color: "#64748b", marginBottom: 16 }}>
+        <p style={{ fontSize: 12.5, color: mutedColor, marginBottom: 16 }}>
           Active Head of Office and Personnel accounts registered in Supabase.
         </p>
 
         {loadingUsers ? (
-          <div style={{ fontSize: 13, color: "#64748b", padding: "20px 0" }}>
+          <div style={{ fontSize: 13, color: mutedColor, padding: "20px 0" }}>
             Loading office accounts...
           </div>
         ) : users.length === 0 ? (
-          <div style={{ fontSize: 13, color: "#64748b", padding: "20px 0" }}>
+          <div style={{ fontSize: 13, color: mutedColor, padding: "20px 0" }}>
             No office user records found.
           </div>
         ) : (
@@ -288,8 +336,8 @@ export default function Create_Signup_Admin({ embedded = false }) {
                   style={{
                     padding: 14,
                     borderRadius: 10,
-                    border: "1px solid #e2e8f0",
-                    background: "#f8fafc",
+                    border: `1px solid ${borderColor}`,
+                    background: subSurfaceBg,
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "flex-start",
@@ -298,7 +346,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
                 >
                   <div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <span style={{ fontSize: 13.5, fontWeight: 700, color: "#0f172a" }}>
+                      <span style={{ fontSize: 13.5, fontWeight: 700, color: headingColor }}>
                         {u.full_name || u.username}
                       </span>
                       <span
@@ -307,14 +355,27 @@ export default function Create_Signup_Admin({ embedded = false }) {
                           fontWeight: 600,
                           padding: "2px 8px",
                           borderRadius: 999,
-                          background: isHead ? "#dbeafe" : "#e2e8f0",
-                          color: isHead ? "#1d4ed8" : "#334155",
+                          background: isHead
+                            ? isDark
+                              ? "rgba(88, 101, 242, 0.22)"
+                              : "#dbeafe"
+                            : isDark
+                            ? "#383a40"
+                            : "#e2e8f0",
+                          color: isHead
+                            ? isDark
+                              ? "#c9cdfb"
+                              : "#1d4ed8"
+                            : isDark
+                            ? "#dbdee1"
+                            : "#334155",
+                          border: isDark && !isHead ? "1px solid #3f4147" : "none",
                         }}
                       >
                         {isHead ? "Head of Office" : "Personnel"}
                       </span>
                     </div>
-                    <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                    <div style={{ fontSize: 12, color: mutedColor, marginTop: 2 }}>
                       @{u.username} {u.email ? `· ${u.email}` : ""}
                     </div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 8 }}>
@@ -325,9 +386,9 @@ export default function Create_Signup_Admin({ embedded = false }) {
                             fontSize: 10.5,
                             padding: "2px 7px",
                             borderRadius: 6,
-                            background: "#fff",
-                            border: "1px solid #cbd5e1",
-                            color: "#475569",
+                            background: isDark ? "#1e1f22" : "#fff",
+                            border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
+                            color: isDark ? "#dbdee1" : "#475569",
                           }}
                         >
                           {pid}
@@ -342,9 +403,9 @@ export default function Create_Signup_Admin({ embedded = false }) {
                       onClick={() => handleDeleteUser(u)}
                       title="Remove personnel account"
                       style={{
-                        border: "1px solid #fecaca",
-                        background: "#fef2f2",
-                        color: "#dc2626",
+                        border: isDark ? "1px solid #f87171" : "1px solid #fecaca",
+                        background: isDark ? "#3e292d" : "#fef2f2",
+                        color: isDark ? "#fca5a5" : "#dc2626",
                         borderRadius: 7,
                         padding: "6px 9px",
                         cursor: "pointer",

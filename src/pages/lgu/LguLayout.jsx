@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 
 import { useApp } from '../../context/AppContext';
+import { useTheme, ThemeToggleButton } from '../../context/ThemeContext';
 
 import AnalyticsPage from './AnalyticsPage';
 import BarangaysPage from './BarangaysPage';
@@ -76,6 +77,7 @@ const ROLE_LABELS = {
 
 export default function LguLayout() {
   const { currentUser, role, isViewer, canAccessPage, logout } = useApp();
+  const { isDark } = useTheme();
 
   const visibleNav = useMemo(
     () => NAV.filter((item) => canAccessPage(item.id)),
@@ -96,21 +98,33 @@ export default function LguLayout() {
     currentUser?.username ||
     (isViewer ? 'Public Viewer' : 'BPLO Officer');
 
+  const borderColor = isDark ? '#3f4147' : '#e2e8f0';
+  const primaryText = isDark ? '#f2f3f5' : '#0f172a';
+  const mutedText = isDark ? '#b5bac1' : '#64748b';
+  const sidebarBg = isDark ? '#2b2d31' : undefined;
+  const mainBg = isDark ? '#313338' : '#f0f4f8';
+
   return (
     <div
       style={{
         display: 'flex',
         minHeight: '100vh',
-        background: '#f0f4f8',
+        background: mainBg,
       }}
     >
       {/* ==================== SIDEBAR ==================== */}
-      <div className="sidebar">
+      <div
+        className="sidebar"
+        style={{
+          background: sidebarBg,
+          borderRight: isDark ? `1px solid ${borderColor}` : undefined,
+        }}
+      >
         {/* Logo / Header */}
         <div
           style={{
             padding: '20px 16px 12px',
-            borderBottom: '1px solid #e2e8f0',
+            borderBottom: `1px solid ${borderColor}`,
           }}
         >
           <div
@@ -122,7 +136,7 @@ export default function LguLayout() {
           >
             <div
               style={{
-                background: '#2563eb',
+                background: isDark ? '#5865f2' : '#2563eb',
                 borderRadius: 8,
                 padding: 7,
               }}
@@ -147,7 +161,7 @@ export default function LguLayout() {
                 style={{
                   fontSize: 14,
                   fontWeight: 700,
-                  color: '#0f172a',
+                  color: primaryText,
                 }}
               >
                 TaxPredict
@@ -155,7 +169,7 @@ export default function LguLayout() {
               <div
                 style={{
                   fontSize: 10,
-                  color: '#94a3b8',
+                  color: isDark ? '#949ba4' : '#94a3b8',
                   fontWeight: 500,
                   textTransform: 'uppercase',
                   letterSpacing: '0.05em',
@@ -182,11 +196,11 @@ export default function LguLayout() {
         </nav>
 
         {/* ==================== SIDEBAR FOOTER ==================== */}
-        <div style={{ padding: 16, borderTop: '1px solid #e2e8f0' }}>
+        <div style={{ padding: 16, borderTop: `1px solid ${borderColor}` }}>
           <div
             style={{
               fontSize: 11,
-              color: '#94a3b8',
+              color: isDark ? '#949ba4' : '#94a3b8',
               marginBottom: 4,
               textTransform: 'uppercase',
               letterSpacing: '0.04em',
@@ -195,10 +209,10 @@ export default function LguLayout() {
           >
             Signed in as
           </div>
-          <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: primaryText }}>
             {displayName}
           </div>
-          <div style={{ fontSize: 11, color: '#64748b', marginBottom: 12 }}>
+          <div style={{ fontSize: 11, color: mutedText, marginBottom: 12 }}>
             {roleMeta.roleBadge}
           </div>
 
@@ -207,6 +221,9 @@ export default function LguLayout() {
               width: '100%',
               justifyContent: 'center',
               fontSize: 12,
+              background: isDark ? '#383a40' : undefined,
+              color: isDark ? '#f2f3f5' : undefined,
+              borderColor: isDark ? '#4e5058' : undefined,
             }}
             onClick={logout}
           >
@@ -223,14 +240,23 @@ export default function LguLayout() {
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
+          background: mainBg,
         }}
       >
         {/* ==================== TOPBAR ==================== */}
-        <div className="topbar">
-          <div style={{ fontSize: 15, fontWeight: 600, color: '#0f172a' }}>
+        <div
+          className="topbar"
+          style={{
+            background: mainBg,
+            borderBottom: isDark ? `1px solid ${borderColor}` : undefined,
+          }}
+        >
+          <div style={{ fontSize: 15, fontWeight: 600, color: primaryText }}>
             {visibleNav.find((n) => n.id === tab)?.label}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <ThemeToggleButton />
+
             {isViewer && (
               <span
                 style={{
@@ -239,9 +265,9 @@ export default function LguLayout() {
                   gap: 6,
                   padding: '4px 10px',
                   borderRadius: 999,
-                  background: '#eff6ff',
-                  border: '1px solid #bfdbfe',
-                  color: '#1d4ed8',
+                  background: isDark ? 'rgba(88, 101, 242, 0.2)' : '#eff6ff',
+                  border: isDark ? '1px solid #5865f2' : '1px solid #bfdbfe',
+                  color: isDark ? '#c9cdfb' : '#1d4ed8',
                   fontSize: 11.5,
                   fontWeight: 600,
                 }}
@@ -254,7 +280,12 @@ export default function LguLayout() {
         </div>
 
         {/* ==================== PAGE CONTENT ==================== */}
-        <div className="main-area">
+        <div
+          className="main-area"
+          style={{
+            background: mainBg,
+          }}
+        >
           {tab === 'analytics' && canAccessPage('analytics') && (
             <AnalyticsPage readOnly={isViewer} />
           )}

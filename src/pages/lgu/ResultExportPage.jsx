@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FileText, FileSpreadsheet, Download } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { useTheme } from '../../context/ThemeContext';
 
 const API_URL =
   import.meta.env.VITE_API_URL ||
@@ -101,7 +102,6 @@ const legendSvg = (items, x0, y) => items.map(([t, c], i) =>
   `<rect x="${x0 + i * 112}" y="${y - 9}" width="10" height="10" rx="2" fill="${c}"/>` +
   `<text x="${x0 + i * 112 + 15}" y="${y}" font-size="11" fill="#475569">${esc(t)}</text>`).join('');
 
-// LINE: summary of every period
 function lineChart(periods) {
   if (!periods.length) return empty;
   const W = 640, H = 270, L = 66, R = 22, T = 40, B = 38;
@@ -119,7 +119,6 @@ function lineChart(periods) {
   return `<svg viewBox="0 0 ${W} ${H}">${legendSvg(series.map(([t, , c]) => [t, c]), L, 16)}${grid}${lines}${labels}</svg>`;
 }
 
-// BAR: forecast vs actual for each period
 function periodBars(periods) {
   if (!periods.length) return empty;
   const W = 640, H = 270, L = 66, R = 22, T = 40, B = 38;
@@ -139,7 +138,6 @@ function periodBars(periods) {
   return `<svg viewBox="0 0 ${W} ${H}">${legendSvg([['Forecasted', BLUE], ['Collected', GREEN]], L, 16)}${grid}${bars}</svg>`;
 }
 
-// BAR: forecast vs actual for each barangay (horizontal)
 function barangayBars(list) {
   if (!list.length) return empty;
   const W = 640, L = 130, R = 78, T = 38, rowH = 30, H = T + list.length * rowH + 8;
@@ -155,7 +153,6 @@ function barangayBars(list) {
   return `<svg viewBox="0 0 ${W} ${H}">${legendSvg([['Forecasted', BLUE], ['Collected', GREEN]], L, 16)}${rows}</svg>`;
 }
 
-// PIE: items = [{ label, value, color }]
 function pie(items) {
   const data = items.filter((i) => i.value > 0);
   const total = data.reduce((s, i) => s + i.value, 0);
@@ -176,7 +173,6 @@ function pie(items) {
   return `<svg viewBox="0 0 470 ${Math.max(210, 40 + data.length * 24)}">${slices}${key}</svg>`;
 }
 
-// PIE: share of the tax gap by barangay (top 6, the rest grouped)
 function gapPie(list) {
   const withGap = list.filter(([, v]) => v.g > 0);
   const top = withGap.slice(0, 6).map(([k, v], i) => ({ label: k, value: v.g, color: PALETTE[i] }));
@@ -185,7 +181,6 @@ function gapPie(list) {
   return pie(top);
 }
 
-// PIE: how many barangays fall in each risk level
 function riskPie(list) {
   const n = {};
   list.forEach(([, v]) => { const [label, color] = risk(v.g); (n[label] ||= { label, value: 0, color }).value += 1; });
@@ -233,6 +228,7 @@ function districtsHtml(rows) {
 // ------------------------------------------------------------------
 export default function ResultExportPage() {
   const { getAuthHeaders } = useApp();
+  const { isDark } = useTheme();
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -256,7 +252,6 @@ export default function ResultExportPage() {
 
   const years = useMemo(() => [...new Set(data.map((r) => r.year).filter(Boolean))].sort((a, b) => b - a), [data]);
 
-  // the rows that match the selection: this is what both reports are built from
   const rows = useMemo(
     () => data.filter((r) =>
       (year === 'ALL' || String(r.year) === year) &&
@@ -273,7 +268,7 @@ export default function ResultExportPage() {
       format: 'PDF Report',
       description: 'Line, bar and pie graphs: forecast vs actual and tax gap.',
       icon: FileText,
-      iconColor: '#2563eb',
+      iconColor: isDark ? '#949cf7' : '#2563eb',
       onExport: () => printReport('Analytics Graphs', filterLabel, rows, analyticsHtml(rows)),
     },
     {
@@ -281,63 +276,104 @@ export default function ResultExportPage() {
       format: 'PDF Report',
       description: 'Bar and pie graphs plus the district compliance and risk table.',
       icon: FileSpreadsheet,
-      iconColor: '#16a34a',
+      iconColor: isDark ? '#4ade80' : '#16a34a',
       onExport: () => printReport('Districts Table', filterLabel, rows, districtsHtml(rows)),
     },
   ];
 
-  const cell = { padding: '14px 8px', borderBottom: '1px solid #f1f5f9' };
-  const head = { padding: '10px 8px', borderBottom: '1px solid #e2e8f0' };
+  const headingColor = isDark ? '#f2f3f5' : '#0f172a';
+  const mutedColor = isDark ? '#b5bac1' : '#64748b';
+  const descColor = isDark ? '#dbdee1' : '#475569';
+  const cell = {
+    padding: '14px 8px',
+    borderBottom: isDark ? '1px solid #3f4147' : '1px solid #f1f5f9',
+  };
+  const head = {
+    padding: '10px 8px',
+    borderBottom: isDark ? '1px solid #3f4147' : '1px solid #e2e8f0',
+  };
 
   return (
-    <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e2e8f0', padding: 24 }}>
-      <div style={{ fontSize: 16, fontWeight: 700, color: '#0f172a' }}>Reports &amp; Export Center</div>
-      <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
+    <div
+      style={{
+        background: isDark ? '#383a40' : '#fff',
+        borderRadius: 12,
+        border: isDark ? '1px solid #3f4147' : '1px solid #e2e8f0',
+        padding: 24,
+      }}
+    >
+      <div style={{ fontSize: 16, fontWeight: 700, color: headingColor }}>
+        Reports &amp; Export Center
+      </div>
+      <div style={{ fontSize: 13, color: mutedColor, marginTop: 4 }}>
         Generate and download statutory fiscal reports and spatial analytics documents.
       </div>
 
       {/* Year / quarter selection */}
-      <div style={{
-        display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end', marginTop: 20,
-        padding: 16, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10,
-      }}>
+      <div
+        style={{
+          display: 'flex',
+          gap: 16,
+          flexWrap: 'wrap',
+          alignItems: 'flex-end',
+          marginTop: 20,
+          padding: 16,
+          background: isDark ? '#2b2d31' : '#f8fafc',
+          border: isDark ? '1px solid #3f4147' : '1px solid #e2e8f0',
+          borderRadius: 10,
+        }}
+      >
         <div style={{ width: 180 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 5 }}>Year</div>
+          <div style={{ fontSize: 12, fontWeight: 600, color: isDark ? '#dbdee1' : '#374151', marginBottom: 5 }}>
+            Year
+          </div>
           <select value={year} onChange={(e) => setYear(e.target.value)} disabled={loading}>
             <option value="ALL">All years</option>
             {years.map((y) => <option key={y} value={String(y)}>{y}</option>)}
           </select>
         </div>
         <div style={{ width: 180 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 5 }}>Quarter</div>
+          <div style={{ fontSize: 12, fontWeight: 600, color: isDark ? '#dbdee1' : '#374151', marginBottom: 5 }}>
+            Quarter
+          </div>
           <select value={quarter} onChange={(e) => setQuarter(e.target.value)} disabled={loading}>
             <option value="ALL">All quarters</option>
             {QUARTERS.map((q) => <option key={q} value={q}>{q}</option>)}
           </select>
         </div>
-        <div style={{ fontSize: 13, color: '#64748b', paddingBottom: 9 }}>
+        <div style={{ fontSize: 13, color: mutedColor, paddingBottom: 9 }}>
           {loading ? (
             <span>Loading prediction data…</span>
           ) : (
-            <><b style={{ color: '#0f172a' }}>{rows.length.toLocaleString()}</b> prediction records match</>
+            <><b style={{ color: headingColor }}>{rows.length.toLocaleString()}</b> prediction records match</>
           )}
         </div>
       </div>
 
       {error && (
-        <div style={{ marginTop: 12, padding: '10px 14px', background: '#fff7ed', color: '#c2410c', fontSize: 13, borderRadius: 8 }}>
+        <div
+          style={{
+            marginTop: 12,
+            padding: '10px 14px',
+            background: isDark ? '#3e3127' : '#fff7ed',
+            border: isDark ? '1px solid #fb923c' : 'none',
+            color: isDark ? '#fdba74' : '#c2410c',
+            fontSize: 13,
+            borderRadius: 8,
+          }}
+        >
           {error}
         </div>
       )}
       {!loading && !error && rows.length === 0 && (
-        <div style={{ marginTop: 12, fontSize: 13, color: '#b45309' }}>
+        <div style={{ marginTop: 12, fontSize: 13, color: isDark ? '#fde047' : '#b45309' }}>
           No predictions for this selection. Choose another year or quarter, or run the prediction first.
         </div>
       )}
 
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, marginTop: 20 }}>
         <thead>
-          <tr style={{ textAlign: 'left', color: '#94a3b8', fontSize: 11, fontWeight: 600 }}>
+          <tr style={{ textAlign: 'left', color: isDark ? '#b5bac1' : '#94a3b8', fontSize: 11, fontWeight: 600 }}>
             <th style={head}>DOCUMENT TITLE</th>
             <th style={head}>FORMAT</th>
             <th style={head}>COVERS</th>
@@ -353,24 +389,47 @@ export default function ResultExportPage() {
                 <td style={cell}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <Icon size={17} color={doc.iconColor} />
-                    <span style={{ fontWeight: 600, color: '#0f172a' }}>{doc.title}</span>
+                    <span style={{ fontWeight: 600, color: headingColor }}>{doc.title}</span>
                   </div>
                 </td>
                 <td style={cell}>
-                  <span style={{ fontSize: 11, fontWeight: 600, padding: '3px 10px', borderRadius: 999, background: '#dbeafe', color: '#2563eb' }}>
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 600,
+                      padding: '3px 10px',
+                      borderRadius: 999,
+                      background: isDark ? 'rgba(88, 101, 242, 0.22)' : '#dbeafe',
+                      color: isDark ? '#c9cdfb' : '#2563eb',
+                    }}
+                  >
                     {doc.format}
                   </span>
                 </td>
-                <td style={{ ...cell, color: '#64748b' }}>{filterLabel}</td>
-                <td style={{ ...cell, color: '#475569', maxWidth: 320 }}>{doc.description}</td>
+                <td style={{ ...cell, color: mutedColor }}>{filterLabel}</td>
+                <td style={{ ...cell, color: descColor, maxWidth: 320 }}>{doc.description}</td>
                 <td style={cell}>
                   <button
                     onClick={doc.onExport}
                     disabled={!ready}
                     style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 6,
-                      background: ready ? '#2563eb' : '#93c5fd', color: '#fff', border: 'none',
-                      borderRadius: 7, padding: '7px 14px', fontSize: 12.5, fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      background: ready
+                        ? isDark
+                          ? '#5865f2'
+                          : '#2563eb'
+                        : isDark
+                        ? '#4752c4'
+                        : '#93c5fd',
+                      opacity: ready ? 1 : 0.55,
+                      color: '#fff',
+                      border: 'none',
+                      borderRadius: 7,
+                      padding: '7px 14px',
+                      fontSize: 12.5,
+                      fontWeight: 600,
                       cursor: ready ? 'pointer' : 'not-allowed',
                     }}
                   >
