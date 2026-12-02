@@ -1,20 +1,28 @@
 import { AppProvider, useApp } from "./context/AppContext";
 import LoginPage from "./pages/LoginPage";
 import LguLayout from "./pages/lgu/LguLayout";
+import Create_Signup_Visitor from "./pages/Visitor/Create_Signup_Visitor";
 import Create_Signup_Admin from "./pages/Admin/Create_Signup_Admin";
 
 function Router() {
-  const { screen } = useApp();
+  const { screen, currentUser } = useApp();
+
+  if (!currentUser && screen !== "signup" && screen !== "adminSignup") {
+    return <LoginPage />;
+  }
+
   switch (screen) {
     case "head_of_office":
     case "personnel":
     case "viewer":
-    case "admin":
     case "lgu":
+    case "admin":
     case "guest":
       return <LguLayout />;
     case "adminSignup":
       return <Create_Signup_Admin />;
+    case "signup":
+      return <Create_Signup_Visitor />;
     default:
       return <LoginPage />;
   }
