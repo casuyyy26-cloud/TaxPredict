@@ -1,41 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-
-const API_BASE =
-  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) ||
-  process.env.REACT_APP_API_URL ||
-  (typeof window !== 'undefined' && window.location.hostname !== 'localhost'
-    ? ''
-    : 'http://localhost:5000');
-
-export const ALL_SYSTEM_PAGES = [
-  { id: 'analytics', label: 'Revenue Analytics & Forecast', description: 'View ML revenue predictions and quarterly trends' },
-  { id: 'districts', label: 'District Performance',         description: 'View barangay tax gap and collection performance' },
-  { id: 'ingestion', label: 'Data Ingestion & Prep',        description: 'Upload datasets, clean records, and trigger ML training' },
-  { id: 'heatmap',   label: 'Cabuyao Heatmap',              description: 'Interactive GIS spatial tax compliance map' },
-  { id: 'reports',   label: 'Reports & Export',             description: 'Generate and export CSV/PDF assessment reports' },
-  { id: 'about',     label: 'About Us',                     description: 'System documentation and project information' },
-];
-
-export const DEFAULT_ROLE_PERMISSIONS = {
-  admin:   ['analytics', 'districts', 'ingestion', 'heatmap', 'reports', 'about', 'accounts'],
-  officer: ['analytics', 'districts', 'ingestion', 'heatmap', 'reports', 'about'],
-  guest:   ['analytics', 'districts', 'heatmap', 'about'],
-};
-
-// Maps legacy or display names in user_permissions to LguLayout tab IDs
-const PAGE_KEY_ALIASES = {
-  analytics: 'analytics',
-  dashboard: 'analytics',
-  forecasting: 'analytics',
-  districts: 'districts',
-  compliance: 'districts',
-  ingestion: 'ingestion',
-  heatmap: 'heatmap',
-  map: 'heatmap',
-  reports: 'reports',
-  about: 'about',
-  accounts: 'accounts',
-};
+import { createContext, useContext, useState } from 'react';
 
 const INITIAL_APPS = [
   {
@@ -71,216 +34,155 @@ const INITIAL_APPS = [
       { phase:0, label:'Submitted', date:'Jun 5, 2024', note:'Application received.' },
     ],
   },
+  {
+    id:'BP-2024-003', bname:'Reyes Food Hub', owner:'Ana Reyes',
+    ownerId:'taxpayer-003',
+    type:'New Permit', date:'Jun 6, 2024', status:'Pending Documents',
+    district:'District 5 – Sampaloc', capital:320000, nature:'Food Services & Restaurants', phase:1,
+    address:'Unit 4, Sampaloc Commercial Strip, Dasmariñas', contact:'09201112233',
+    email:'areyes@email.com', orgType:'Sole Proprietorship (DTI)',
+    docs:{ dti_sec:true, bir:false, lease:true, site_photos:false, cedula:true },
+    docStatus:{ dti_sec:'accepted', bir:'missing', lease:'pending', site_photos:'missing', cedula:'pending' },
+    remarks:'BIR Form 2303 and establishment photos are still missing.', taxDue:null,
+    inspectionDate:'', inspectionTime:'', inspectionResult:'',
+    clearances:{ cenro:'Pending', sanitary:'Pending', building:'Pending' },
+    phaseHistory:[
+      { phase:0, label:'Submitted',        date:'Jun 6, 2024', note:'Application received.' },
+      { phase:1, label:'Pending Documents', date:'Jun 7, 2024', note:'BIR Form 2303 and site photos missing. Notified applicant.' },
+    ],
+  },
+  {
+    id:'BP-2024-004', bname:'Cruz Tech Solutions', owner:'Carlo Cruz',
+    ownerId:'taxpayer-004',
+    type:'New Permit', date:'Jun 7, 2024', status:'Assessment',
+    district:'District 2 – Salitran', capital:450000, nature:'ICT / Technology Services', phase:4,
+    address:'2F Salitran Business Center, Dasmariñas', contact:'09321234567',
+    email:'ccruz@email.com', orgType:'Corporation (SEC)',
+    docs:{ dti_sec:true, bir:true, lease:true, site_photos:true, cedula:true },
+    docStatus:{ dti_sec:'accepted', bir:'accepted', lease:'accepted', site_photos:'accepted', cedula:'accepted' },
+    remarks:'', taxDue:9450,
+    inspectionDate:'2024-06-12', inspectionTime:'10:00 AM', inspectionResult:'passed',
+    clearances:{ cenro:'Cleared', sanitary:'Cleared', building:'Cleared' },
+    phaseHistory:[
+      { phase:0, label:'Submitted',        date:'Jun 7, 2024',  note:'Application received.' },
+      { phase:1, label:'Compliance Check', date:'Jun 8, 2024',  note:'Documents verified.' },
+      { phase:2, label:'Clearances',       date:'Jun 9, 2024',  note:'All 3 clearances secured.' },
+      { phase:3, label:'Inspection',       date:'Jun 12, 2024', note:'Premises inspected. Operations match declaration.' },
+    ],
+  },
+  {
+    id:'BP-2024-005', bname:'Lim General Merchandise', owner:'Tony Lim',
+    ownerId:'taxpayer-005',
+    type:'Renewal', date:'Jun 8, 2024', status:'Approved',
+    district:'District 4 – Burol', capital:1200000, nature:'Wholesale Trade', phase:5,
+    address:'Burol Main Road, Dasmariñas', contact:'09451234567',
+    email:'tlim@email.com', orgType:'Partnership (SEC)',
+    docs:{ dti_sec:true, bir:true, lease:true, site_photos:true, cedula:true },
+    docStatus:{ dti_sec:'accepted', bir:'accepted', lease:'accepted', site_photos:'accepted', cedula:'accepted' },
+    remarks:'All documents verified. Approved for permit release.', taxDue:24000,
+    inspectionDate:'2024-06-10', inspectionTime:'2:00 PM', inspectionResult:'passed',
+    clearances:{ cenro:'Cleared', sanitary:'Cleared', building:'Cleared' },
+    phaseHistory:[
+      { phase:0, label:'Submitted',        date:'Jun 8, 2024',  note:'Application received.' },
+      { phase:1, label:'Compliance Check', date:'Jun 8, 2024',  note:'Documents verified.' },
+      { phase:2, label:'Clearances',       date:'Jun 9, 2024',  note:'All clearances secured.' },
+      { phase:3, label:'Inspection',       date:'Jun 10, 2024', note:'Inspection passed.' },
+      { phase:4, label:'Assessment',       date:'Jun 10, 2024', note:'Tax due: ₱24,000.' },
+      { phase:5, label:'Approved',         date:'Jun 11, 2024', note:'Business permit approved.' },
+    ],
+  },
 ];
 
-export const CURRENT_TAXPAYER = {
-  id: 'taxpayer-001',
-  name: 'Maria Dela Cruz',
-};
+const STORAGE_KEY = 'taxpredict_auth_session';
+
+function loadStoredAuth() {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 const AppContext = createContext(null);
 
-function roleToScreen(role) {
-  if (role === 'admin') return 'admin';
-  if (role === 'officer' || role === 'lgu') return 'lgu';
-  return 'guest';
-}
-
 export function AppProvider({ children }) {
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem('taxpredict_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-
-  const [screen, setScreen] = useState(() => {
-    try {
-      const saved = localStorage.getItem('taxpredict_user');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return roleToScreen(parsed.role);
-      }
-    } catch {}
-    return 'login';
-  });
-
+  const initialAuth = loadStoredAuth();
+  const [auth, setAuth] = useState(initialAuth);
+  const [screen, setScreen] = useState(() => (initialAuth ? initialAuth.role : 'login'));
   const [apps, setApps] = useState(INITIAL_APPS);
 
-  useEffect(() => {
+  function saveAuth(nextAuth) {
+    setAuth(nextAuth);
     try {
-      if (currentUser) {
-        localStorage.setItem('taxpredict_user', JSON.stringify(currentUser));
+      if (nextAuth) {
+        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(nextAuth));
       } else {
-        localStorage.removeItem('taxpredict_user');
+        sessionStorage.removeItem(STORAGE_KEY);
       }
-    } catch {}
-  }, [currentUser]);
-
-  function updateApp(id, changes) {
-    setApps(prev => prev.map(a => a.id === id ? { ...a, ...changes } : a));
-  }
-
-  function addApp(app) {
-    setApps(prev => [app, ...prev]);
-  }
-
-  async function login({ identifier, password, role }) {
-    const res = await fetch(`${API_BASE}/api/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier, password, role }),
-    });
-    const data = await res.json();
-    if (!res.ok || data.status !== 'success') {
-      throw new Error(data.message || 'Authentication failed.');
+    } catch {
+      // Ignore storage quota errors
     }
-    const userObj = data.user;
-    setCurrentUser(userObj);
-    setScreen(roleToScreen(userObj.role));
-    return userObj;
   }
 
-  async function loginAsGuest() {
-    try {
-      const res = await fetch(`${API_BASE}/api/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role: 'guest', identifier: '', password: '' }),
-      });
-      const data = await res.json();
-      if (res.ok && data.user) {
-        setCurrentUser(data.user);
-        setScreen('guest');
-        return data.user;
-      }
-    } catch {}
-    const fallbackGuest = {
-      user_id: 0,
-      role: 'guest',
-      full_name: 'Guest Evaluator',
-      email: 'guest@taxpredict.local',
-      employee_id: 'GUEST',
-      position: 'Public / Guest Viewer',
-      barangay: 'All',
-      permissions: DEFAULT_ROLE_PERMISSIONS.guest,
+  function loginAsUser(userData) {
+    const normalizedRole =
+      userData.role === 'head_of_office' ? 'head_of_office' : 'personnel';
+    const nextAuth = {
+      id: userData.id ?? null,
+      role: normalizedRole,
+      username: userData.username || '',
+      name:
+        userData.full_name ||
+        userData.name ||
+        (normalizedRole === 'head_of_office' ? 'Head of Office' : 'BPLO Personnel'),
+      email: userData.email || '',
+      allowedPages: Array.isArray(userData.allowed_pages) ? userData.allowed_pages : [],
     };
-    setCurrentUser(fallbackGuest);
-    setScreen('guest');
-    return fallbackGuest;
+    saveAuth(nextAuth);
+    setScreen(normalizedRole);
   }
 
-  async function registerAccount(payload, autoLogin = false) {
-    const res = await fetch(`${API_BASE}/api/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok || data.status !== 'success') {
-      throw new Error(data.message || 'Registration failed.');
-    }
-    if (autoLogin && data.user) {
-      setCurrentUser(data.user);
-      setScreen(roleToScreen(data.user.role));
-    }
-    return data.user;
+  function loginAsViewer() {
+    const viewerAuth = {
+      id: null,
+      role: 'viewer',
+      username: 'viewer',
+      name: 'Public Viewer',
+      email: '',
+      allowedPages: ['Analytics', 'Districts', 'Heatmap', 'About'],
+    };
+    saveAuth(viewerAuth);
+    setScreen('viewer');
   }
 
   function logout() {
-    setCurrentUser(null);
-    localStorage.removeItem('taxpredict_user');
+    saveAuth(null);
     setScreen('login');
   }
 
-  const hasPermission = useCallback((pageKey) => {
-    if (!currentUser) return false;
-    const role = currentUser.role || 'guest';
-    if (role === 'admin') return true;
+  function updateApp(id, changes) {
+    setApps((prev) => prev.map((a) => (a.id === id ? { ...a, ...changes } : a)));
+  }
 
-    const rawKey = String(pageKey || '').trim().toLowerCase();
-    const canonicalKey = PAGE_KEY_ALIASES[rawKey] || rawKey;
-
-    // Hard security restrictions by role
-    if (role === 'guest' && ['ingestion', 'reports', 'accounts'].includes(canonicalKey)) {
-      return false;
-    }
-    if (role === 'officer' && canonicalKey === 'accounts') {
-      return false;
-    }
-
-    const rawPerms = Array.isArray(currentUser.permissions) && currentUser.permissions.length > 0
-      ? currentUser.permissions
-      : DEFAULT_ROLE_PERMISSIONS[role] || DEFAULT_ROLE_PERMISSIONS.guest;
-
-    const normalizedPerms = rawPerms.map(
-      p => PAGE_KEY_ALIASES[String(p).trim().toLowerCase()] || String(p).trim().toLowerCase()
-    );
-
-    return normalizedPerms.includes(canonicalKey) || normalizedPerms.includes(rawKey);
-  }, [currentUser]);
-
-  const fetchUsers = useCallback(async () => {
-    const res = await fetch(`${API_BASE}/api/users`);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || 'Failed to load users.');
-    return data.users || [];
-  }, []);
-
-  const updateUserAccount = useCallback(async (userId, updates) => {
-    const res = await fetch(`${API_BASE}/api/users/${userId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updates),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || 'Failed to update user.');
-    if (currentUser && currentUser.user_id === userId && data.user) {
-      setCurrentUser(data.user);
-    }
-    return data.user;
-  }, [currentUser]);
-
-  const deleteUserAccount = useCallback(async (userId) => {
-    const res = await fetch(`${API_BASE}/api/users/${userId}`, {
-      method: 'DELETE',
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || 'Failed to delete user.');
-    return true;
-  }, []);
-
-  const role = currentUser?.role || 'guest';
-  const isReadOnly = role === 'guest';
-  const isAdmin = role === 'admin';
-  const isOfficer = role === 'officer' || role === 'lgu';
+  function addApp(app) {
+    setApps((prev) => [app, ...prev]);
+  }
 
   return (
-    <AppContext.Provider value={{
-      screen,
-      setScreen,
-      apps,
-      updateApp,
-      addApp,
-      currentUser,
-      setCurrentUser,
-      role,
-      isAdmin,
-      isOfficer,
-      isReadOnly,
-      permissions: currentUser?.permissions || DEFAULT_ROLE_PERMISSIONS[role] || [],
-      hasPermission,
-      login,
-      loginAsGuest,
-      registerAccount,
-      logout,
-      fetchUsers,
-      updateUserAccount,
-      deleteUserAccount,
-      API_BASE,
-    }}>
+    <AppContext.Provider
+      value={{
+        screen,
+        setScreen,
+        auth,
+        loginAsUser,
+        loginAsViewer,
+        logout,
+        apps,
+        updateApp,
+        addApp,
+      }}
+    >
       {children}
     </AppContext.Provider>
   );
