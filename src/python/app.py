@@ -315,10 +315,13 @@ def login():
             or ""
         ).strip()
         password = data.get("password") or ""
-        requested_role = normalize_role(data.get("role")) if data.get("role") else None
+
+        # Accept either 'portal' (sent by LoginPage/AppContext) or 'role'
+        raw_requested_role = data.get("portal") or data.get("role")
+        requested_role = normalize_role(raw_requested_role) if raw_requested_role else None
 
         # Passwordless direct read-only access for Viewers
-        if requested_role == "viewer":
+        if requested_role == "viewer" and not identifier and not password:
             viewer_perms = DEFAULT_ROLE_PERMISSIONS["viewer"]
             viewer_user = {
                 "id": 0,
@@ -382,9 +385,11 @@ def login():
                     "personnel": "Personnel",
                     "viewer": "Viewer",
                 }
+                actual_label = role_labels.get(actual_role, actual_role)
+                selected_label = role_labels.get(requested_role, requested_role)
                 return jsonify({
                     "status": "error",
-                    "message": f"This account belongs to the '{role_labels.get(actual_role, actual_role)}' portal. Please switch tabs.",
+                    "message": f"Access denied: This account is registered under {actual_label}, not {selected_label}. Please switch to the {actual_label} tab to sign in.",
                 }), 403
 
             uid = user[pk]
