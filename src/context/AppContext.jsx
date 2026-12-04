@@ -22,6 +22,12 @@ const ALL_PAGE_IDS = PAGE_DEFINITIONS.map((p) => p.id);
 
 const STORAGE_KEY = 'taxpredict_auth_session_v1';
 
+const PORTAL_LABELS = {
+  head_of_office: 'Head of Office',
+  personnel: 'Personnel',
+  viewer: 'Viewer',
+};
+
 const INITIAL_APPS = [
   {
     id:'BP-2024-001', bname:'Dela Cruz Sari-Sari Store', owner:'Maria Dela Cruz',
@@ -90,7 +96,7 @@ export function AppProvider({ children }) {
     const res = await fetch(`${API_URL}/api/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password, portal }),
+      body: JSON.stringify({ username, password, portal, role: portal }),
     });
 
     const data = await res.json().catch(() => ({}));
@@ -99,7 +105,18 @@ export function AppProvider({ children }) {
     }
 
     const userPayload = data.user || {};
-    const normalizedRole = userPayload.role || data.role || 'personnel';
+    const normalizedRole = String(userPayload.role || data.role || '').trim().toLowerCase();
+    const selectedPortal = portal ? String(portal).trim().toLowerCase() : null;
+
+    if (!normalizedRole || (selectedPortal && normalizedRole !== selectedPortal)) {
+      persistUser(null);
+      const actualLabel = PORTAL_LABELS[normalizedRole] || normalizedRole || 'another';
+      const selectedLabel = PORTAL_LABELS[selectedPortal] || selectedPortal;
+      throw new Error(
+        `Access denied: This account is registered under ${actualLabel}, not ${selectedLabel}. Please switch to the ${actualLabel} tab to sign in.`
+      );
+    }
+
     const allowedPages =
       normalizedRole === 'head_of_office'
         ? ALL_PAGE_IDS
