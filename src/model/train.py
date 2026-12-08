@@ -6,8 +6,11 @@ Upgraded training script for the TaxPredict model (Vercel + Local Compatible):
 - Normalizes Cabuyao's 18 barangays and RENEW/NEW business statuses
 - Computes all 13 cohort features (including Std_Assessment, Min/Max_Assessment)
 - Evaluates Random Forest vs. Gradient Boosting using 5-Fold Stratified CV
-- Prints MAE, RMSE, and R² for both models and locks in the single best model
-- Saves the winning model pipeline to /tmp (on Vercel) or src/model/ (locally)
+- Prints MAE, RMSE, and R² for both models for reference
+- Always saves the Random Forest pipeline: the model selected in the thesis
+  (TaxPredict_Model_Study.ipynb, Run I: test R² 0.9509, CV R² 0.7594)
+- Saves the model pipeline to /tmp (on Vercel) or src/model/ (locally)
+  (the file keeps its historical name gb_model.pkl so predict.py and app.py work unchanged)
 """
 
 import os
@@ -25,6 +28,15 @@ from sklearn.preprocessing import OneHotEncoder
 from sklearn.impute import SimpleImputer
 from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
 from sklearn.model_selection import StratifiedKFold, KFold, cross_validate
+
+# Read the database settings from the project's .env when run on its own
+# (python -m src.model.train); the API loads it already. Existing
+# environment variables (e.g. on Vercel) are not overwritten.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
+except ImportError:
+    pass
 
 # Paths for saving and loading artifacts (Vercel /tmp compatible)
 BASE_MODEL_DIR = os.path.dirname(__file__)
@@ -249,10 +261,10 @@ def train_and_save_model():
         ),
     }
 
-    best_name = "Random Forest"
-    best_r2 = float("-inf")
-    best_mae = float("inf")
-    best_rmse = float("inf")
+    # The thesis selected Random Forest (Run I) after comparing nine model
+    # configurations; the app uses that model instead of re-deciding by CV R².
+    SELECTED_MODEL = "Random Forest"
+    cv_metrics = {}
 
     if len(cohort_df) >= 10:
         n_splits = min(5, len(cohort_df))
@@ -284,16 +296,17 @@ def train_and_save_model():
             print(
                 f"   • {name} (5-Fold CV) -> MAE: ₱{cv_mae:,.2f} | RMSE: ₱{cv_rmse:,.2f} | R²: {cv_r2:.4f}"
             )
-            if (cv_r2 > best_r2) or (np.isclose(cv_r2, best_r2) and cv_mae < best_mae):
-                best_r2 = cv_r2
-                best_mae = cv_mae
-                best_rmse = cv_rmse
-                best_name = name
+            cv_metrics[name] = (cv_mae, cv_rmse, cv_r2)
 
-    print(
-        f"🏆 Selected Best Model: {best_name} "
-        f"(MAE: ₱{best_mae:,.2f} | RMSE: ₱{best_rmse:,.2f} | R²: {best_r2:.4f})"
-    )
+    best_name = SELECTED_MODEL
+    if best_name in cv_metrics:
+        mae, rmse, r2 = cv_metrics[best_name]
+        print(
+            f"🏆 Selected Model (thesis Run I): {best_name} "
+            f"(CV MAE: ₱{mae:,.2f} | CV RMSE: ₱{rmse:,.2f} | CV R²: {r2:.4f})"
+        )
+    else:
+        print(f"🏆 Selected Model (thesis Run I): {best_name} (too few cohorts for cross-validation)")
 
     best_pipeline = Pipeline([
         ("preprocessor", clone(preprocessor)),
