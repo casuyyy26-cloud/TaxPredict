@@ -248,7 +248,7 @@ def get_engine():
 # ROLE & PERMISSION DEFAULTS (HEAD OF OFFICE, PERSONNEL, VIEWER)
 # ------------------------------------------------------------------
 DEFAULT_ROLE_PERMISSIONS = {
-    "head_of_office": ["analytics", "districts", "ingestion", "heatmap", "reports", "personnel", "accounts", "about"],
+    "head_of_office": ["analytics", "districts", "ingestion", "heatmap", "reports", "personnel", "activity", "accounts", "about"],
     "personnel": ["analytics", "districts", "ingestion", "heatmap", "reports", "about"],
     "viewer": ["analytics", "heatmap", "about"],
 }
@@ -496,6 +496,114 @@ def _record_failed_login(key):
         conn.execute(text("DELETE FROM login_attempts WHERE attempted_at < NOW() - INTERVAL '1 day'"))
 
 
+# ------------------------------------------------------------------
+# ACTIVITY LOG: who did what and when, for the Head of Office.
+# Writing an entry never blocks or fails the action itself.
+# ------------------------------------------------------------------
+_activity_log_ready = False
+
+
+def _ensure_activity_log_table(conn):
+    global _activity_log_ready
+    if _activity_log_ready:
+        return
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS activity_log (
+            id BIGSERIAL PRIMARY KEY,
+            occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            user_id BIGINT,
+            actor TEXT,
+            role TEXT,
+            action TEXT NOT NULL,
+            details TEXT
+        )
+    """))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS activity_log_time ON activity_log (occurred_at DESC)"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS activity_log_action ON activity_log (action, occurred_at DESC)"))
+    _activity_log_ready = True
+
+
+def _actor_name(conn, user_id):
+    if not user_id:
+        return None
+    pk = _get_users_schema(conn)["pk"]
+    row = conn.execute(
+        text(f"SELECT * FROM users WHERE {pk} = :uid"), {"uid": user_id}
+    ).mappings().first()
+    if not row:
+        return None
+    return row.get("full_name") or row.get("username") or row.get("employee_id") or row.get("email")
+
+
+def log_activity(action, details="", user_id=None, actor=None, role=None):
+    """Record an action. Uses the signed-in account unless one is given."""
+    try:
+        auth = getattr(g, "auth", None) or {}
+        user_id = user_id if user_id is not None else auth.get("uid")
+        role = role or auth.get("role")
+        with get_engine().begin() as conn:
+            _ensure_activity_log_table(conn)
+            actor = actor or _actor_name(conn, user_id) or "Unknown"
+            conn.execute(
+                text("""
+                    INSERT INTO activity_log (user_id, actor, role, action, details)
+                    VALUES (:uid, :actor, :role, :action, :details)
+                """),
+                {"uid": user_id or None, "actor": actor, "role": role,
+                 "action": action, "details": (details or "")[:500]},
+            )
+    except Exception as e:
+        app.logger.warning(f"Could not write activity log: {e}")
+
+
+@app.route("/api/activity", methods=["GET"])
+@require_role("head_of_office")
+def get_activity():
+    try:
+        limit = max(1, min(int(request.args.get("limit", 200)), 1000))
+        action = (request.args.get("action") or "").strip()
+        sql = "SELECT id, occurred_at, actor, role, action, details FROM activity_log"
+        params = {"limit": limit}
+        if action:
+            sql += " WHERE action = :action"
+            params["action"] = action
+        sql += " ORDER BY occurred_at DESC LIMIT :limit"
+        with get_engine().begin() as conn:
+            _ensure_activity_log_table(conn)
+            rows = conn.execute(text(sql), params).mappings().all()
+        return jsonify({
+            "status": "success",
+            "entries": [
+                {**dict(r), "occurred_at": r["occurred_at"].isoformat() if r["occurred_at"] else None}
+                for r in rows
+            ],
+        }), 200
+    except Exception as e:
+        return _error(e)
+
+
+@app.route("/api/data-status", methods=["GET"])
+@require_role("viewer")
+def get_data_status():
+    """When predictions were last generated and data last uploaded."""
+    try:
+        with get_engine().begin() as conn:
+            _ensure_activity_log_table(conn)
+            rows = conn.execute(text("""
+                SELECT action, MAX(occurred_at) AS last_at FROM activity_log
+                WHERE action IN ('Generated predictions', 'Uploaded data')
+                GROUP BY action
+            """)).mappings().all()
+        last = {r["action"]: r["last_at"].isoformat() if r["last_at"] else None for r in rows}
+        return jsonify({
+            "status": "success",
+            "predictions_updated_at": last.get("Generated predictions"),
+            "data_uploaded_at": last.get("Uploaded data"),
+        }), 200
+    except Exception as e:
+        return _error(e)
+
+
 @app.route("/api/login", methods=["POST"])
 def login():
     try:
@@ -548,12 +656,16 @@ def login():
 
         attempt_key = _login_attempt_key(identifier)
         with get_engine().begin() as conn:
-            if _recent_failed_logins(conn, attempt_key) >= MAX_FAILED_LOGINS:
-                return jsonify({
-                    "status": "error",
-                    "message": f"Too many failed sign-in attempts. Please wait {LOGIN_LOCKOUT_MINUTES} minutes and try again.",
-                }), 429
+            locked = _recent_failed_logins(conn, attempt_key) >= MAX_FAILED_LOGINS
+        if locked:
+            log_activity("Sign-in blocked", f"Too many failed attempts for '{identifier}' from {_client_ip()}",
+                         actor=identifier, role=requested_role)
+            return jsonify({
+                "status": "error",
+                "message": f"Too many failed sign-in attempts. Please wait {LOGIN_LOCKOUT_MINUTES} minutes and try again.",
+            }), 429
 
+        with get_engine().begin() as conn:
             schema = _get_users_schema(conn)
             pk = schema["pk"]
             cols = schema["cols"]
@@ -579,6 +691,8 @@ def login():
 
         if failed:
             _record_failed_login(attempt_key)
+            log_activity("Failed sign-in", f"Wrong username or password for '{identifier}' from {_client_ip()}",
+                         actor=identifier, role=requested_role)
             return jsonify({"status": "error", "message": "Invalid credentials."}), 401
 
         with get_engine().begin() as conn:
@@ -625,6 +739,7 @@ def login():
             "permissions": permissions,
         }
 
+        log_activity("Signed in", "", user_id=uid, actor=resolved_full_name, role=actual_role)
         return jsonify({
             "status": "success",
             "role": actual_role,
@@ -742,6 +857,7 @@ def register():
             )
             saved_perms = _set_user_permissions(conn, new_user_id, requested_perms)
 
+        log_activity("Created account", f"{full_name or username_val} ({role.replace('_', ' ')})")
         return jsonify({
             "status": "success",
             "message": "Account created successfully.",
@@ -882,6 +998,14 @@ def update_user(user_id):
             else:
                 saved_perms = _get_user_permissions(conn, user_id, role)
 
+        changes = []
+        if new_password:
+            changes.append("password reset")
+        if normalize_role(existing.get("role")) != role:
+            changes.append(f"role changed to {role.replace('_', ' ')}")
+        if extracted_perms is not None:
+            changes.append("pages: " + (", ".join(saved_perms) or "none"))
+        log_activity("Updated account", f"{full_name or username}" + (f" — {'; '.join(changes)}" if changes else ""))
         return jsonify({
             "status": "success",
             "message": "User account and permissions updated.",
@@ -943,6 +1067,7 @@ def change_own_password():
             )
             pages = _get_user_permissions(conn, user_id, g.auth["role"])
 
+        log_activity("Changed own password")
         # The change ends every older session, including this one, so hand
         # this browser a fresh token to stay signed in.
         return jsonify({
@@ -966,9 +1091,11 @@ def delete_user(user_id):
                 conn.execute(text("DELETE FROM user_permissions WHERE user_id = :uid"), {"uid": user_id})
             except Exception:
                 pass
+            removed_name = _actor_name(conn, user_id)
             res = conn.execute(text(f"DELETE FROM users WHERE {pk} = :uid"), {"uid": user_id})
             if res.rowcount == 0:
                 return jsonify({"status": "error", "message": "User not found."}), 404
+        log_activity("Removed account", removed_name or f"Account #{user_id}")
         return jsonify({"status": "success", "message": "User deleted successfully."}), 200
     except Exception as e:
         return _error(e)
@@ -1110,6 +1237,7 @@ def import_businesses():
             return jsonify({"message": "No business records found"}), 400
 
         inserted, skipped = _upsert_businesses(rows)
+        log_activity("Uploaded data", f"{inserted:,} records imported, {len(skipped):,} skipped")
 
         return jsonify({
             "status": "success",
@@ -1208,6 +1336,11 @@ def upload_businesses_file():
         print(f">>> 5. DATABASE INSERT SUCCESS! {inserted} rows saved.")
 
         stats = build_stats(cleaned_df)
+        log_activity(
+            "Uploaded data",
+            f"{file_storage.filename}: {inserted:,} records saved"
+            + (f", {len(skipped):,} skipped" if skipped else ""),
+        )
 
         return jsonify({
             "status": "success",
@@ -1242,6 +1375,10 @@ def delete_business(business_id):
 
         with get_engine().begin() as conn:
             result = conn.execute(sql, params)
+        log_activity(
+            "Deleted business record",
+            f"{business_id}" + (f" ({quarter} {year})" if year and quarter else "") + f", {result.rowcount} row(s)",
+        )
 
         return jsonify({
             "status": "success",
@@ -1263,6 +1400,7 @@ def generate_predictions():
         print(">>> [2/3] Executing pipeline and processing forecasts...")
         result = run_predictions()
         print(">>> [3/3] SUCCESS: Predictions computed and saved to database.")
+        log_activity("Generated predictions", result.get("message", ""))
         return jsonify({"status": "success", **result}), 200
     except Exception as e:
         app.logger.exception("Prediction run failed")
