@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useFeedback } from '../components/ui/Feedback';
 
 export const API_URL =
   import.meta.env.VITE_API_URL ||
@@ -86,6 +87,7 @@ function sessionFromLogin(data) {
 const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
+  const { toast } = useFeedback();
   const initialUser = loadStoredSession();
   const [currentUser, setCurrentUser] = useState(initialUser);
   const [screen, setScreen] = useState(initialUser ? initialUser.role : 'login');
@@ -122,7 +124,7 @@ export function AppProvider({ children }) {
           sessionEndedNotice.current = true;
           persistUser(null);
           setScreen('login');
-          window.alert(body.message || 'Your session has ended. Please sign in again.');
+          toast.info(body.message || 'Your session has ended. Please sign in again.', { duration: 8000 });
         }
       }
       return res;
@@ -207,7 +209,7 @@ export function AppProvider({ children }) {
       // handled below
     }
     if (!data.token) {
-      window.alert(data.message || 'Could not reach the server. Please try again.');
+      toast.error(data.message || 'Could not reach the server. Please try again.');
       return null;
     }
     const viewerUser = {

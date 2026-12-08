@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { FileText, FileSpreadsheet, Download } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { useTheme } from '../../context/ThemeContext';
+import { useFeedback } from '../../components/ui/Feedback';
 
 const API_URL =
   import.meta.env.VITE_API_URL ||
@@ -46,7 +47,8 @@ const CHART_CSS = `
 
 function printReport(title, filterLabel, rows, bodyHtml) {
   const win = window.open('', '_blank', 'width=900,height=1000');
-  if (!win) return alert('Please allow pop-ups to export the report.');
+  // Blocked by the browser's pop-up blocker: the caller shows a notice.
+  if (!win) return false;
   const totalF = rows.reduce((s, r) => s + forecastOf(r), 0);
   const totalC = rows.reduce((s, r) => s + collectedOf(r), 0);
   const totalG = rows.reduce((s, r) => s + gapOf(r), 0);
@@ -229,6 +231,13 @@ function districtsHtml(rows) {
 export default function ResultExportPage() {
   const { getAuthHeaders } = useApp();
   const { isDark } = useTheme();
+  const { toast } = useFeedback();
+
+  const runExport = (title, rows, html) => {
+    if (printReport(title, filterLabel, rows, html) === false) {
+      toast.error('Your browser blocked the report window. Allow pop-ups for this site, then try again.');
+    }
+  };
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -269,7 +278,7 @@ export default function ResultExportPage() {
       description: 'Line, bar and pie graphs: forecast vs actual and tax gap.',
       icon: FileText,
       iconColor: isDark ? '#949cf7' : '#2563eb',
-      onExport: () => printReport('Analytics Graphs', filterLabel, rows, analyticsHtml(rows)),
+      onExport: () => runExport('Analytics Graphs', rows, analyticsHtml(rows)),
     },
     {
       title: 'Districts_Table.pdf',
@@ -277,7 +286,7 @@ export default function ResultExportPage() {
       description: 'Bar and pie graphs plus the district compliance and risk table.',
       icon: FileSpreadsheet,
       iconColor: isDark ? '#4ade80' : '#16a34a',
-      onExport: () => printReport('Districts Table', filterLabel, rows, districtsHtml(rows)),
+      onExport: () => runExport('Districts Table', rows, districtsHtml(rows)),
     },
   ];
 

@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { UserPlus, Trash2, Shield, CheckSquare, KeyRound } from "lucide-react";
 import { useApp, API_URL, PAGE_DEFINITIONS } from "../../context/AppContext";
 import { useTheme } from "../../context/ThemeContext";
+import { useFeedback, InlineAlert } from "../../components/ui/Feedback";
+import { SkeletonTable } from "../../components/ui/Skeleton";
 import "../../index.css";
 
 const ASSIGNABLE_PAGES = PAGE_DEFINITIONS.filter((p) => p.personnelAssignable);
@@ -9,6 +11,7 @@ const ASSIGNABLE_PAGES = PAGE_DEFINITIONS.filter((p) => p.personnelAssignable);
 export default function Create_Signup_Admin({ embedded = false }) {
   const { isHeadOfOffice, getAuthHeaders, setScreen } = useApp();
   const { isDark } = useTheme();
+  const { toast, confirm } = useFeedback();
 
   const [form, setForm] = useState({
     name: "",
@@ -21,7 +24,9 @@ export default function Create_Signup_Admin({ embedded = false }) {
   const [users, setUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState("");
+  // Form problems show inline; successful actions show as toast notices.
+  const [formError, setFormError] = useState("");
+  const [resetError, setResetError] = useState("");
   // Inline "Reset password" form: which account it's open for, and its fields.
   const [resetFor, setResetFor] = useState(null);
   const [resetForm, setResetForm] = useState({ password: "", confirm: "" });
@@ -62,18 +67,18 @@ export default function Create_Signup_Admin({ embedded = false }) {
   };
 
   const handleCreate = async () => {
-    setMessage("");
+    setFormError("");
 
     if (!form.name.trim() || !form.username.trim() || !form.password || !form.confirmPassword) {
-      setMessage("❌ Please fill in Full Name, Username, and Password.");
+      setFormError("Please fill in Full Name, Username, and Password.");
       return;
     }
     if (form.password !== form.confirmPassword) {
-      setMessage("❌ Passwords do not match.");
+      setFormError("Passwords do not match.");
       return;
     }
     if (form.pages.length === 0) {
-      setMessage("❌ Please select at least one allowed module.");
+      setFormError("Please select at least one allowed module.");
       return;
     }
 
@@ -97,7 +102,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
         throw new Error(data.message || "Failed to create personnel account.");
       }
 
-      setMessage(`✅ Personnel account "${form.username.trim()}" created successfully.`);
+      toast.success(`Personnel account "${form.username.trim()}" was created.`);
       setForm({
         name: "",
         username: "",
@@ -108,14 +113,20 @@ export default function Create_Signup_Admin({ embedded = false }) {
       });
       await fetchUsers();
     } catch (err) {
-      setMessage(`❌ ${err.message}`);
+      setFormError(err.message);
     } finally {
       setLoading(false);
     }
   };
 
   const handleDeleteUser = async (userObj) => {
-    if (!window.confirm(`Remove personnel account "${userObj.username}"?`)) return;
+    const ok = await confirm({
+      title: "Remove personnel account?",
+      message: `"${userObj.username}" will lose access immediately and be signed out. This cannot be undone.`,
+      confirmLabel: "Remove account",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const res = await fetch(`${API_URL}/api/users/${userObj.id}`, {
         method: "DELETE",
@@ -125,26 +136,27 @@ export default function Create_Signup_Admin({ embedded = false }) {
       if (!res.ok || data.status !== "success") {
         throw new Error(data.message || "Failed to remove user.");
       }
-      setMessage(`✅ ${data.message}`);
+      toast.success(data.message || `Account "${userObj.username}" was removed.`);
       await fetchUsers();
     } catch (err) {
-      setMessage(`❌ ${err.message}`);
+      toast.error(err.message);
     }
   };
 
   const openReset = (userObj) => {
     setResetFor(resetFor === userObj.id ? null : userObj.id);
     setResetForm({ password: "", confirm: "" });
+    setResetError("");
   };
 
   const handleResetPassword = async (userObj) => {
-    setMessage("");
+    setResetError("");
     if (resetForm.password.length < 8) {
-      setMessage("❌ The new password must be at least 8 characters.");
+      setResetError("The new password must be at least 8 characters.");
       return;
     }
     if (resetForm.password !== resetForm.confirm) {
-      setMessage("❌ The new passwords do not match.");
+      setResetError("The new passwords do not match.");
       return;
     }
     setResetting(true);
@@ -158,13 +170,11 @@ export default function Create_Signup_Admin({ embedded = false }) {
       if (!res.ok || data.status !== "success") {
         throw new Error(data.message || "Failed to reset the password.");
       }
-      setMessage(
-        `✅ Password for "${userObj.username}" was reset. They have been signed out and must use the new password.`
-      );
+      toast.success(`Password for "${userObj.username}" was reset. They have been signed out and must use the new password.`);
       setResetFor(null);
       setResetForm({ password: "", confirm: "" });
     } catch (err) {
-      setMessage(`❌ ${err.message}`);
+      setResetError(err.message);
     } finally {
       setResetting(false);
     }
@@ -311,40 +321,10 @@ export default function Create_Signup_Admin({ embedded = false }) {
           </button>
         )}
 
-        {message && (
-          <div
-            style={{
-              marginTop: 14,
-              padding: "10px 12px",
-              borderRadius: 8,
-              fontSize: 12.5,
-              background: message.includes("✅")
-                ? isDark
-                  ? "#273832"
-                  : "#f0fdf4"
-                : isDark
-                ? "#3e292d"
-                : "#fef2f2",
-              border: `1px solid ${
-                message.includes("✅")
-                  ? isDark
-                    ? "#4ade80"
-                    : "#bbf7d0"
-                  : isDark
-                  ? "#f87171"
-                  : "#fecaca"
-              }`,
-              color: message.includes("✅")
-                ? isDark
-                  ? "#86efac"
-                  : "#15803d"
-                : isDark
-                ? "#fca5a5"
-                : "#dc2626",
-            }}
-          >
-            {message}
-          </div>
+        {formError && (
+          <InlineAlert type="error" style={{ marginTop: 14 }}>
+            {formError}
+          </InlineAlert>
         )}
       </div>
 
@@ -361,9 +341,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
         </p>
 
         {loadingUsers ? (
-          <div style={{ fontSize: 13, color: mutedColor, padding: "20px 0" }}>
-            Loading office accounts...
-          </div>
+          <SkeletonTable rows={4} />
         ) : users.length === 0 ? (
           <div style={{ fontSize: 13, color: mutedColor, padding: "20px 0" }}>
             No office user records found.
@@ -535,6 +513,11 @@ export default function Create_Signup_Admin({ embedded = false }) {
                     >
                       Cancel
                     </button>
+                    {resetError && (
+                      <InlineAlert type="error" style={{ gridColumn: "1 / -1" }}>
+                        {resetError}
+                      </InlineAlert>
+                    )}
                   </div>
                 )}
                 </div>
