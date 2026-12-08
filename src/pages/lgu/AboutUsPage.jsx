@@ -163,7 +163,7 @@ export default function AboutUsPage() {
       </div>
 
       {/* Scope + Compliance */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 24 }}>
+      <div className="stack-on-narrow" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 24 }}>
         <div style={cardStyle}>
           <div style={{ fontSize: 14.5, fontWeight: 700, color: headingColor, marginBottom: 16 }}>
             Project Scope &amp; Boundaries

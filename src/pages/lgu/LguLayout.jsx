@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart2,
   MapPin,
@@ -10,60 +11,36 @@ import {
   Info,
   Eye,
   KeyRound,
+  Menu,
+  X,
 } from 'lucide-react';
 
 import { useApp } from '../../context/AppContext';
-import { useTheme, ThemeToggleButton } from '../../context/ThemeContext';
+import { ThemeToggleButton } from '../../context/ThemeContext';
+import { SkeletonPage } from '../../components/ui/Skeleton';
 
 import AnalyticsPage from './AnalyticsPage';
 import BarangaysPage from './BarangaysPage';
 import DataIngestionPage from '../DataIngestion/DataIngestionPage';
-// Loaded on first visit: the map library and boundary data are large.
-const CabuyaoheatmapPage = lazy(() => import('../HeatMap/CabuyaoheatmapPage'));
 import ResultExportPage from './ResultExportPage';
 import Create_Signup_Admin from '../Admin/Create_Signup_Admin';
 import AboutUsPage from './AboutUsPage';
 import ChangePasswordPage from './ChangePasswordPage';
+// Loaded on first visit: the map library and boundary data are large.
+const CabuyaoheatmapPage = lazy(() => import('../HeatMap/CabuyaoheatmapPage'));
 
 // Shown from the sidebar footer, not the main menu.
-const ACCOUNT_TAB = { id: 'account', label: 'Change Password' };
+const ACCOUNT_TAB = { id: 'account', label: 'Change Password', path: '/account' };
 
+// Each page has its own address, so refresh, Back/Forward and bookmarks work.
 const NAV = [
-  {
-    id: 'analytics',
-    label: 'Revenue Analytics & Forecast',
-    icon: BarChart2,
-  },
-  {
-    id: 'districts',
-    label: 'District Performance',
-    icon: MapPin,
-  },
-  {
-    id: 'ingestion',
-    label: 'Data Ingestion & Prep',
-    icon: Database,
-  },
-  {
-    id: 'heatmap',
-    label: 'Cabuyao Heatmap',
-    icon: Map,
-  },
-  {
-    id: 'reports',
-    label: 'Reports & Export',
-    icon: FileOutput,
-  },
-  {
-    id: 'personnel',
-    label: 'Manage Personnel',
-    icon: Users,
-  },
-  {
-    id: 'about',
-    label: 'About Us',
-    icon: Info,
-  },
+  { id: 'analytics', label: 'Revenue Analytics & Forecast', icon: BarChart2, path: '/analytics' },
+  { id: 'districts', label: 'District Performance', icon: MapPin, path: '/districts' },
+  { id: 'ingestion', label: 'Data Ingestion & Prep', icon: Database, path: '/data-ingestion' },
+  { id: 'heatmap', label: 'Cabuyao Heatmap', icon: Map, path: '/heatmap' },
+  { id: 'reports', label: 'Reports & Export', icon: FileOutput, path: '/reports' },
+  { id: 'personnel', label: 'Manage Personnel', icon: Users, path: '/personnel' },
+  { id: 'about', label: 'About Us', icon: Info, path: '/about' },
 ];
 
 const ROLE_LABELS = {
@@ -83,21 +60,43 @@ const ROLE_LABELS = {
 
 export default function LguLayout() {
   const { currentUser, role, isViewer, canAccessPage, logout } = useApp();
-  const { isDark } = useTheme();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const visibleNav = useMemo(
     () => NAV.filter((item) => canAccessPage(item.id)),
     [role, currentUser]
   );
 
-  const [tab, setTab] = useState(() => visibleNav[0]?.id || 'analytics');
+  // Work out the page from the address. Unknown addresses, and pages this
+  // account cannot open, go to the first page it can.
+  const path = location.pathname.replace(/\/+$/, '') || '/';
+  const current =
+    path === ACCOUNT_TAB.path && !isViewer
+      ? ACCOUNT_TAB
+      : visibleNav.find((item) => item.path === path) || null;
+  const tab = current?.id;
 
   useEffect(() => {
-    if (tab === ACCOUNT_TAB.id && !isViewer) return;
-    if (visibleNav.length > 0 && !visibleNav.some((item) => item.id === tab)) {
-      setTab(visibleNav[0].id);
+    if (!current && visibleNav.length > 0) {
+      navigate(visibleNav[0].path, { replace: true });
     }
-  }, [visibleNav, tab, isViewer]);
+  }, [current, visibleNav, navigate]);
+
+  useEffect(() => {
+    document.title = current ? `${current.label} · TaxPredict` : 'TaxPredict';
+  }, [current]);
+
+  // Close the slide-out menu (small screens) after moving to another page.
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [path]);
+
+  const handleLogout = () => {
+    navigate('/', { replace: true });
+    logout();
+  };
 
   const roleMeta = ROLE_LABELS[role] || ROLE_LABELS.personnel;
   const displayName =
@@ -105,251 +104,138 @@ export default function LguLayout() {
     currentUser?.username ||
     (isViewer ? 'Public Viewer' : 'BPLO Officer');
 
-  const borderColor = isDark ? '#3f4147' : '#e2e8f0';
-  const primaryText = isDark ? '#f2f3f5' : '#0f172a';
-  const mutedText = isDark ? '#b5bac1' : '#64748b';
-  const sidebarBg = isDark ? '#2b2d31' : undefined;
-  const mainBg = isDark ? '#313338' : '#f0f4f8';
-
   return (
-    <div
-      style={{
-        display: 'flex',
-        minHeight: '100vh',
-        background: mainBg,
-      }}
-    >
-      {/* ==================== SIDEBAR ==================== */}
-      <div
-        className="sidebar"
-        style={{
-          background: sidebarBg,
-          borderRight: isDark ? `1px solid ${borderColor}` : undefined,
-        }}
-      >
-        {/* Logo / Header */}
-        <div
-          style={{
-            padding: '20px 16px 12px',
-            borderBottom: `1px solid ${borderColor}`,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-            }}
-          >
-            <div
-              style={{
-                background: "var(--tp-accent)",
-                borderRadius: 8,
-                padding: 7,
-              }}
-            >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#fff"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <rect x="3" y="3" width="18" height="18" rx="2" />
-                <path d="M3 9h18M9 21V9" />
-              </svg>
-            </div>
+    <div className="app-shell">
+      {menuOpen && (
+        <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+      )}
 
-            <div>
-              <div
-                style={{
-                  fontSize: 14,
-                  fontWeight: 700,
-                  color: primaryText,
-                }}
-              >
-                TaxPredict
-              </div>
-              <div
-                style={{
-                  fontSize: 10,
-                  color: "var(--tp-faint)",
-                  fontWeight: 500,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.05em',
-                }}
-              >
-                {roleMeta.portalTitle}
-              </div>
-            </div>
+      {/* ==================== SIDEBAR ==================== */}
+      <aside className={`sidebar ${menuOpen ? 'open' : ''}`} aria-label="Main navigation">
+        <div className="sidebar-brand">
+          <div className="sidebar-logo" aria-hidden="true">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="#fff"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <path d="M3 9h18M9 21V9" />
+            </svg>
           </div>
+          <div className="sidebar-text">
+            <div className="sidebar-app-name">TaxPredict</div>
+            <div className="sidebar-portal">{roleMeta.portalTitle}</div>
+          </div>
+          <button
+            type="button"
+            className="sidebar-close"
+            onClick={() => setMenuOpen(false)}
+            aria-label="Close menu"
+          >
+            <X size={18} />
+          </button>
         </div>
 
         {/* ==================== NAVIGATION ==================== */}
-        <nav style={{ padding: '12px 0', flex: 1 }}>
-          {visibleNav.map(({ id, label, icon: Icon }) => (
-            <div
+        <nav className="sidebar-nav">
+          {visibleNav.map(({ id, label, icon: Icon, path: to }) => (
+            <NavLink
               key={id}
-              className={`nav-item ${tab === id ? 'active' : ''}`}
-              onClick={() => setTab(id)}
+              to={to}
+              title={label}
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
             >
-              <Icon size={17} />
-              <span>{label}</span>
-            </div>
+              <Icon size={17} aria-hidden="true" />
+              <span className="sidebar-text">{label}</span>
+            </NavLink>
           ))}
         </nav>
 
         {/* ==================== SIDEBAR FOOTER ==================== */}
-        <div style={{ padding: 16, borderTop: `1px solid ${borderColor}` }}>
-          <div
-            style={{
-              fontSize: 11,
-              color: "var(--tp-faint)",
-              marginBottom: 4,
-              textTransform: 'uppercase',
-              letterSpacing: '0.04em',
-              fontWeight: 600,
-            }}
-          >
-            Signed in as
-          </div>
-          <div style={{ fontSize: 13, fontWeight: 600, color: primaryText }}>
-            {displayName}
-          </div>
-          <div style={{ fontSize: 11, color: mutedText, marginBottom: 12 }}>
-            {roleMeta.roleBadge}
+        <div className="sidebar-footer">
+          <div className="sidebar-text">
+            <div className="sidebar-signed-in">Signed in as</div>
+            <div className="sidebar-user">{displayName}</div>
+            <div className="sidebar-role">{roleMeta.roleBadge}</div>
           </div>
 
           {!isViewer && (
-            <button
-              style={{
-                width: '100%',
-                justifyContent: 'center',
-                fontSize: 12,
-                marginBottom: 8,
-                background: tab === ACCOUNT_TAB.id
-                  ? "var(--tp-accent-soft)"
-                  : isDark ? '#383a40' : undefined,
-                color: isDark ? '#f2f3f5' : undefined,
-                borderColor: tab === ACCOUNT_TAB.id
-                  ? isDark ? '#5865f2' : '#bfdbfe'
-                  : isDark ? '#4e5058' : undefined,
-              }}
-              onClick={() => setTab(ACCOUNT_TAB.id)}
+            <NavLink
+              to={ACCOUNT_TAB.path}
+              title="Change password"
+              className={({ isActive }) => `sidebar-btn ${isActive ? 'active' : ''}`}
             >
-              <KeyRound size={14} />
-              Change password
-            </button>
+              <KeyRound size={14} aria-hidden="true" />
+              <span className="sidebar-text">Change password</span>
+            </NavLink>
           )}
 
           <button
-            style={{
-              width: '100%',
-              justifyContent: 'center',
-              fontSize: 12,
-              background: isDark ? '#383a40' : undefined,
-              color: isDark ? '#f2f3f5' : undefined,
-              borderColor: isDark ? '#4e5058' : undefined,
-            }}
-            onClick={logout}
+            type="button"
+            className="sidebar-btn"
+            title={isViewer ? 'Exit Viewer Mode' : 'Sign out'}
+            onClick={handleLogout}
           >
-            <LogOut size={14} />
-            {isViewer ? 'Exit Viewer Mode' : 'Sign out'}
+            <LogOut size={14} aria-hidden="true" />
+            <span className="sidebar-text">{isViewer ? 'Exit Viewer Mode' : 'Sign out'}</span>
           </button>
         </div>
-      </div>
+      </aside>
 
       {/* ==================== MAIN CONTENT ==================== */}
-      <div
-        style={{
-          flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          background: mainBg,
-        }}
-      >
+      <div className="app-main">
         {/* ==================== TOPBAR ==================== */}
-        <div
-          className="topbar"
-          style={{
-            background: mainBg,
-            borderBottom: isDark ? `1px solid ${borderColor}` : undefined,
-          }}
-        >
-          <div style={{ fontSize: 15, fontWeight: 600, color: primaryText }}>
-            {tab === ACCOUNT_TAB.id
-              ? ACCOUNT_TAB.label
-              : visibleNav.find((n) => n.id === tab)?.label}
+        <header className="topbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <button
+              type="button"
+              className="menu-btn"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Open menu"
+            >
+              <Menu size={18} />
+            </button>
+            <h1 className="topbar-title">{current?.label}</h1>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <ThemeToggleButton />
 
             {isViewer && (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  background: "var(--tp-accent-soft)",
-                  border: "1px solid var(--tp-accent-border)",
-                  color: "var(--tp-accent-text)",
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                }}
-              >
-                <Eye size={13} />
-                Read-Only Viewer Mode
+              <span className="viewer-pill">
+                <Eye size={13} aria-hidden="true" />
+                <span className="viewer-pill-text">Read-Only Viewer Mode</span>
               </span>
             )}
           </div>
-        </div>
+        </header>
 
         {/* ==================== PAGE CONTENT ==================== */}
-        <div
-          className="main-area"
-          style={{
-            background: mainBg,
-          }}
-        >
-          {tab === 'analytics' && canAccessPage('analytics') && (
-            <AnalyticsPage readOnly={isViewer} />
-          )}
-          {tab === 'districts' && canAccessPage('districts') && (
-            <BarangaysPage readOnly={isViewer} />
-          )}
-          {tab === 'ingestion' && canAccessPage('ingestion') && !isViewer && (
+        <main className="main-area">
+          {tab === 'analytics' && <AnalyticsPage readOnly={isViewer} />}
+          {tab === 'districts' && <BarangaysPage readOnly={isViewer} />}
+          {tab === 'ingestion' && !isViewer && (
             <DataIngestionPage
               onVisualize={() => {
-                if (canAccessPage('analytics')) setTab('analytics');
+                if (canAccessPage('analytics')) navigate('/analytics');
               }}
             />
           )}
-          {tab === 'heatmap' && canAccessPage('heatmap') && (
-            <Suspense
-              fallback={
-                <div style={{ padding: 24, fontSize: 13, color: mutedText }}>
-                  Loading map…
-                </div>
-              }
-            >
+          {tab === 'heatmap' && (
+            <Suspense fallback={<SkeletonPage cards={3} rows={8} />}>
               <CabuyaoheatmapPage variant="internal" readOnly={isViewer} />
             </Suspense>
           )}
-          {tab === 'reports' && canAccessPage('reports') && (
-            <ResultExportPage readOnly={isViewer} />
-          )}
-          {tab === 'personnel' && canAccessPage('personnel') && (
-            <Create_Signup_Admin embedded />
-          )}
-          {tab === 'about' && canAccessPage('about') && <AboutUsPage />}
-          {tab === ACCOUNT_TAB.id && !isViewer && <ChangePasswordPage />}
-        </div>
+          {tab === 'reports' && <ResultExportPage readOnly={isViewer} />}
+          {tab === 'personnel' && <Create_Signup_Admin embedded />}
+          {tab === 'about' && <AboutUsPage />}
+          {tab === ACCOUNT_TAB.id && <ChangePasswordPage />}
+        </main>
       </div>
     </div>
   );

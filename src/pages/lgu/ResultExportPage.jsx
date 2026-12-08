@@ -3,6 +3,7 @@ import { FileText, FileSpreadsheet, Download } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useFeedback } from '../../components/ui/Feedback';
+import { formatPeso, formatPesoCompact } from '../../utils/format';
 
 const API_URL =
   import.meta.env.VITE_API_URL ||
@@ -15,7 +16,7 @@ const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const peso = (n) => `₱${Number(n || 0).toLocaleString('en-PH', { maximumFractionDigits: 0 })}`;
+const peso = (n) => formatPeso(n);
 
 // first field that exists on the row (the API has used a few different names)
 const val = (row, keys) => {
@@ -96,7 +97,7 @@ const PALETTE = ['#2563eb', '#16a34a', '#d97706', '#7c3aed', '#dc2626', '#0891b2
 const BLUE = '#2563eb';
 const GREEN = '#16a34a';
 const RED = '#dc2626';
-const short = (n) => (n >= 1e6 ? `₱${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `₱${(n / 1e3).toFixed(0)}K` : `₱${Math.round(n)}`);
+const short = (n) => formatPesoCompact(n);
 const box = (title, inner, wide) => `<div class="chart${wide ? ' wide' : ''}"><h3>${esc(title)}</h3>${inner}</div>`;
 const empty = '<p style="color:#64748b;font-size:13px">Nothing to chart for this selection.</p>';
 

@@ -5,7 +5,7 @@ import { useTheme } from "../../context/ThemeContext";
 import StatCard from "../../components/ui/StatCard";
 import { SkeletonPage } from "../../components/ui/Skeleton";
 import { InlineAlert } from "../../components/ui/Feedback";
-import { formatPeso, formatPesoCompact, formatPercent, formatCount } from "../../utils/format";
+import { formatPeso, formatPesoCompact, formatPercent, formatCount, formatPesoFromMillions } from "../../utils/format";
 
 import {
   LineChart,
@@ -82,10 +82,6 @@ const toNumber = (value) => {
   return Number.isFinite(number) ? number : 0;
 };
 
-const formatMillion = (value) => {
-  return `₱${toNumber(value).toFixed(1)}M`;
-};
-
 function CustomPieTooltip({ active, payload, year, quarter, isDark }) {
   if (!active || !payload || payload.length === 0) return null;
 
@@ -118,13 +114,13 @@ function CustomPieTooltip({ active, payload, year, quarter, isDark }) {
       </div>
 
       <div style={{ color: isDark ? "#4ade80" : "#15803d" }}>
-        Actual Collected : {formatMillion(slice.collected)}
+        Actual Collected : {formatPesoFromMillions(slice.collected)}
       </div>
       <div style={{ color: isDark ? "#60a5fa" : "#1d4ed8" }}>
-        Forecast Revenue : {formatMillion(slice.forecast)}
+        Forecast Revenue : {formatPesoFromMillions(slice.forecast)}
       </div>
       <div style={{ color: "var(--tp-danger)" }}>
-        Actual Tax Gap : {formatMillion(slice.gap)}
+        Actual Tax Gap : {formatPesoFromMillions(slice.gap)}
       </div>
       <div style={{ color: isDark ? "#2dd4bf" : "#0d9488" }}>
         Revenue Share : {slice.share}%
@@ -950,7 +946,7 @@ export default function AnalyticsPage() {
                         label === String(year) ? `${year}` : `${label} — ${year}`
                       }
                       formatter={(value, name) => [
-                        `₱${toNumber(value).toFixed(1)}M`,
+                        formatPesoFromMillions(value),
                         name,
                       ]}
                     />
@@ -1022,7 +1018,7 @@ export default function AnalyticsPage() {
                         labelStyle={tooltipLabelStyle}
                         labelFormatter={(label) => `${label} — ${year}`}
                         formatter={(value, name) => [
-                          formatMillion(value),
+                          formatPesoFromMillions(value),
                           name,
                         ]}
                       />
@@ -1083,7 +1079,7 @@ export default function AnalyticsPage() {
                         labelStyle={tooltipLabelStyle}
                         labelFormatter={(label) => `${label} — ${year}`}
                         formatter={(value, name) => [
-                          formatMillion(value),
+                          formatPesoFromMillions(value),
                           name,
                         ]}
                       />
@@ -1223,7 +1219,7 @@ export default function AnalyticsPage() {
                       labelStyle={tooltipLabelStyle}
                       labelFormatter={(label) => `${label}`}
                       formatter={(value, name) => [
-                        `₱${toNumber(value).toFixed(1)}M`,
+                        formatPesoFromMillions(value),
                         name,
                       ]}
                     />
@@ -1284,7 +1280,7 @@ export default function AnalyticsPage() {
                           `${label} — ${quarter} ${year}`
                         }
                         formatter={(value, name) => [
-                          formatMillion(value),
+                          formatPesoFromMillions(value),
                           name,
                         ]}
                       />

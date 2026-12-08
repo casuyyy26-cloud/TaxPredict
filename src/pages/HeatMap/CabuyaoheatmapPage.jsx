@@ -110,25 +110,6 @@ function normalizeName(value) {
     .replace(/\s+/g, " ");
 }
 
-function formatMoney(value) {
-  const number = Number(value || 0);
-  return `₱${number.toLocaleString("en-PH", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  })}`;
-}
-
-function formatMillions(value) {
-  const number = Number(value || 0);
-  if (number >= 1000000) {
-    return `₱${(number / 1000000).toFixed(2)}M`;
-  }
-  if (number >= 1000) {
-    return `₱${(number / 1000).toFixed(1)}K`;
-  }
-  return `₱${number.toLocaleString("en-PH")}`;
-}
-
 function getStatus(gap) {
   const value = Number(gap || 0);
   if (value === 0) return "none";
@@ -147,6 +128,101 @@ function getBarangayName(feature) {
     properties.name ||
     "Unknown Barangay"
   );
+}
+
+// ---------- Barangay name labels ----------
+// Fonts for map text, from the same free provider as the buildings.
+const MAP_GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
+
+function pointInRing([x, y], ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function distanceToSegmentSq([px, py], [ax, ay], [bx, by]) {
+  let dx = bx - ax;
+  let dy = by - ay;
+  let t = dx || dy ? ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy) : 0;
+  t = Math.max(0, Math.min(1, t));
+  dx = px - (ax + t * dx);
+  dy = py - (ay + t * dy);
+  return dx * dx + dy * dy;
+}
+
+function ringArea(ring) {
+  let area = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    area += (ring[j][0] - ring[i][0]) * (ring[j][1] + ring[i][1]);
+  }
+  return Math.abs(area / 2);
+}
+
+// A point well inside the barangay's largest part, so the name never sits
+// outside an oddly shaped boundary (a plain centre point can).
+function labelPoint(geometry) {
+  const polygons =
+    geometry?.type === "Polygon" ? [geometry.coordinates]
+    : geometry?.type === "MultiPolygon" ? geometry.coordinates
+    : [];
+  if (polygons.length === 0) return null;
+  const polygon = polygons.reduce((best, poly) =>
+    ringArea(poly[0]) > ringArea(best[0]) ? poly : best
+  );
+  const outer = polygon[0];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  outer.forEach(([x, y]) => {
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+  });
+
+  const STEPS = 30;
+  let best = null;
+  let bestDist = -1;
+  for (let i = 1; i < STEPS; i++) {
+    for (let j = 1; j < STEPS; j++) {
+      const pt = [minX + ((maxX - minX) * i) / STEPS, minY + ((maxY - minY) * j) / STEPS];
+      if (!pointInRing(pt, outer) || polygon.slice(1).some((hole) => pointInRing(pt, hole))) continue;
+      let nearest = Infinity;
+      polygon.forEach((ring) => {
+        for (let k = 1; k < ring.length; k++) {
+          nearest = Math.min(nearest, distanceToSegmentSq(pt, ring[k - 1], ring[k]));
+        }
+      });
+      if (nearest > bestDist) {
+        bestDist = nearest;
+        best = pt;
+      }
+    }
+  }
+  return best || outer[0];
+}
+
+function buildLabelPoints(featureCollection) {
+  return {
+    type: "FeatureCollection",
+    features: (featureCollection?.features || [])
+      .map((feature) => {
+        const point = labelPoint(feature.geometry);
+        if (!point) return null;
+        return {
+          type: "Feature",
+          properties: { name: getBarangayName(feature) },
+          geometry: { type: "Point", coordinates: point },
+        };
+      })
+      .filter(Boolean),
+  };
+}
+
+function labelColors(isDark) {
+  return isDark
+    ? { text: "#f2f3f5", halo: "rgba(30, 31, 34, 0.9)" }
+    : { text: "#0f172a", halo: "rgba(255, 255, 255, 0.92)" };
 }
 
 function getFeatureBounds(feature) {
@@ -388,6 +464,7 @@ export default function CabuyaoheatmapPage() {
   }, [barangayLookup]);
 
   const geojson = useMemo(() => cabuyaoGeojson, []);
+  const labelPointsGeojson = useMemo(() => buildLabelPoints(cabuyaoGeojson), []);
   const inverseMaskGeojson = useMemo(
     () => buildCabuyaoInverseMask(geojson),
     [geojson]
@@ -560,15 +637,15 @@ export default function CabuyaoheatmapPage() {
         </div>
         <div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:12px;">
           <span style="color:${labelColor};font-weight:600;">Actual Tax Gap</span>
-          <strong style="color:${accentText};">${formatMoney(data.actualGap)}</strong>
+          <strong style="color:${accentText};">${formatPeso(data.actualGap)}</strong>
         </div>
         <div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:12px;">
           <span style="color:${labelColor};font-weight:600;">Forecasted Revenue</span>
-          <strong style="color:${titleColor};">${formatMoney(data.forecastedRevenue)}</strong>
+          <strong style="color:${titleColor};">${formatPeso(data.forecastedRevenue)}</strong>
         </div>
         <div style="display:flex;justify-content:space-between;font-size:12px;">
           <span style="color:${labelColor};font-weight:600;">Actual Collected</span>
-          <strong style="color:${titleColor};">${formatMoney(data.actualCollected)}</strong>
+          <strong style="color:${titleColor};">${formatPeso(data.actualCollected)}</strong>
         </div>
       </div>
     </div>`;
@@ -584,6 +661,7 @@ export default function CabuyaoheatmapPage() {
       container: mapContainerRef.current,
       style: {
         version: 8,
+        glyphs: MAP_GLYPHS,
         sources: {
           "osm-tiles": {
             type: "raster",
@@ -789,6 +867,33 @@ export default function CabuyaoheatmapPage() {
         },
       });
 
+      map.addSource("cabuyao-label-points", {
+        type: "geojson",
+        data: labelPointsGeojson,
+      });
+
+      // Barangay names. Drawn last so they sit above the shading and the
+      // 3D shapes; overlapping names are hidden until you zoom in.
+      map.addLayer({
+        id: "cabuyao-labels",
+        type: "symbol",
+        source: "cabuyao-label-points",
+        layout: {
+          "text-field": ["get", "name"],
+          "text-font": ["Noto Sans Bold"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 11, 10, 13, 12, 16, 15],
+          "text-max-width": 8,
+          "text-padding": 4,
+          "text-letter-spacing": 0.02,
+        },
+        paint: {
+          "text-color": labelColors(startDark).text,
+          "text-halo-color": labelColors(startDark).halo,
+          "text-halo-width": 1.6,
+          "text-halo-blur": 0.4,
+        },
+      });
+
       applyViewMode(map, viewModeRef.current, exaggerationRef.current);
 
       map.resize();
@@ -869,7 +974,7 @@ export default function CabuyaoheatmapPage() {
       mapRef.current = null;
       setMapReady(false);
     };
-  }, [geojson, inverseMaskGeojson, buildTooltipHTML]);
+  }, [geojson, inverseMaskGeojson, labelPointsGeojson, buildTooltipHTML]);
 
   // Sync map basemap & mask colors when toggling Light / Dark Mode
   useEffect(() => {
@@ -911,6 +1016,11 @@ export default function CabuyaoheatmapPage() {
 
     if (map.getLayer("buildings-3d")) {
       map.setPaintProperty("buildings-3d", "fill-extrusion-color", buildingColor(isDark));
+    }
+
+    if (map.getLayer("cabuyao-labels")) {
+      map.setPaintProperty("cabuyao-labels", "text-color", labelColors(isDark).text);
+      map.setPaintProperty("cabuyao-labels", "text-halo-color", labelColors(isDark).halo);
     }
   }, [isDark, mapReady]);
 
@@ -1456,7 +1566,7 @@ export default function CabuyaoheatmapPage() {
                               : statusColor.text,
                           }}
                         >
-                          {formatMoney(item.actualGap)}
+                          {formatPeso(item.actualGap)}
                         </td>
                         <td
                           style={{
@@ -1477,7 +1587,7 @@ export default function CabuyaoheatmapPage() {
                             fontWeight: 600,
                           }}
                         >
-                          {formatMoney(item.actualCollected)}
+                          {formatPeso(item.actualCollected)}
                         </td>
                         <td style={{ ...tdBase, textAlign: "center" }}>
                           <span

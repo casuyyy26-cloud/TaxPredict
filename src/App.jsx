@@ -1,5 +1,7 @@
 import "./dark-mode.css";
 import "./styles/ui.css";
+import { useEffect } from "react";
+import { BrowserRouter } from "react-router-dom";
 import { AppProvider, useApp } from "./context/AppContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { FeedbackProvider } from "./components/ui/Feedback";
@@ -8,8 +10,19 @@ import LguLayout from "./pages/lgu/LguLayout";
 import Create_Signup_Visitor from "./pages/Visitor/Create_Signup_Visitor";
 import Create_Signup_Admin from "./pages/Admin/Create_Signup_Admin";
 
-function Router() {
+const SCREEN_TITLES = {
+  login: "Sign in · TaxPredict",
+  signup: "Public Viewer · TaxPredict",
+  adminSignup: "Manage Personnel · TaxPredict",
+};
+
+function Screens() {
   const { screen, currentUser } = useApp();
+
+  // Signed-in pages set their own title in LguLayout.
+  useEffect(() => {
+    if (!currentUser) document.title = SCREEN_TITLES[screen] || SCREEN_TITLES.login;
+  }, [screen, currentUser]);
 
   if (!currentUser && screen !== "signup" && screen !== "adminSignup") {
     return <LoginPage />;
@@ -37,7 +50,9 @@ export default function App() {
     <ThemeProvider>
       <FeedbackProvider>
         <AppProvider>
-          <Router />
+          <BrowserRouter>
+            <Screens />
+          </BrowserRouter>
         </AppProvider>
       </FeedbackProvider>
     </ThemeProvider>

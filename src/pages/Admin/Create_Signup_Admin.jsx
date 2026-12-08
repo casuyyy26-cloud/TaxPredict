@@ -208,7 +208,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
   }
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1.2fr", gap: 20, alignItems: "start" }}>
+    <div className="stack-on-narrow" style={{ display: "grid", gridTemplateColumns: "1fr 1.2fr", gap: 20, alignItems: "start" }}>
       {/* Create Personnel Form */}
       <div style={cardStyle}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
