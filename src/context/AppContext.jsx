@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 
 export const API_URL =
   import.meta.env.VITE_API_URL ||
@@ -6,10 +6,10 @@ export const API_URL =
 
 export const PAGE_DEFINITIONS = [
   { id: 'analytics', label: 'Revenue Analytics & Forecast', viewerAllowed: true,  personnelAssignable: true },
-  { id: 'districts', label: 'District Performance',         viewerAllowed: true,  personnelAssignable: true },
+  { id: 'districts', label: 'District Performance',         viewerAllowed: false, personnelAssignable: true },
   { id: 'ingestion', label: 'Data Ingestion & Prep',        viewerAllowed: false, personnelAssignable: true },
   { id: 'heatmap',   label: 'Cabuyao Heatmap',              viewerAllowed: true,  personnelAssignable: true },
-  { id: 'reports',   label: 'Reports & Export',             viewerAllowed: true,  personnelAssignable: true },
+  { id: 'reports',   label: 'Reports & Export',             viewerAllowed: false, personnelAssignable: true },
   { id: 'personnel', label: 'Manage Personnel',             viewerAllowed: false, personnelAssignable: false },
   { id: 'about',     label: 'About Us',                     viewerAllowed: true,  personnelAssignable: true },
 ];
@@ -59,11 +59,28 @@ function loadStoredSession() {
     const raw = sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && parsed.role) return parsed;
+    // Sessions without a token (saved by older versions) or past their
+    // expiry are discarded, so the user signs in again.
+    if (parsed && parsed.role && parsed.token && parsed.expiresAt > Date.now()) return parsed;
+    sessionStorage.removeItem(STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }
   return null;
+}
+
+// Authorization header for API calls. Usable outside React components too
+// (e.g. plain helper functions), since it reads the saved session directly.
+export function authHeaders(extraHeaders = {}) {
+  const session = loadStoredSession();
+  const headers = { ...extraHeaders };
+  if (session?.token) headers.Authorization = `Bearer ${session.token}`;
+  return headers;
+}
+
+function sessionFromLogin(data) {
+  const expiresInMs = (Number(data.expires_in) || 12 * 60 * 60) * 1000;
+  return { token: data.token, expiresAt: Date.now() + expiresInMs - 60 * 1000 };
 }
 
 const AppContext = createContext(null);
@@ -78,6 +95,17 @@ export function AppProvider({ children }) {
   const isViewer = role === 'viewer';
   const isHeadOfOffice = role === 'head_of_office';
   const isPersonnel = role === 'personnel';
+
+  // Sign out automatically when the token expires.
+  useEffect(() => {
+    if (!currentUser?.expiresAt) return undefined;
+    const ms = currentUser.expiresAt - Date.now();
+    const timer = setTimeout(() => {
+      persistUser(null);
+      setScreen('login');
+    }, Math.max(ms, 0));
+    return () => clearTimeout(timer);
+  }, [currentUser?.expiresAt]);
 
   function persistUser(userObj) {
     setCurrentUser(userObj);
@@ -100,7 +128,7 @@ export function AppProvider({ children }) {
     });
 
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.status !== 'success') {
+    if (!res.ok || data.status !== 'success' || !data.token) {
       throw new Error(data.message || 'Invalid credentials.');
     }
 
@@ -131,6 +159,7 @@ export function AppProvider({ children }) {
       email: userPayload.email || '',
       role: normalizedRole,
       allowedPages,
+      ...sessionFromLogin(data),
     };
 
     persistUser(sessionUser);
@@ -138,7 +167,23 @@ export function AppProvider({ children }) {
     return sessionUser;
   }
 
-  function enterViewerMode() {
+  async function enterViewerMode() {
+    // Viewers need no password, but still get a read-only token from the server.
+    let data = {};
+    try {
+      const res = await fetch(`${API_URL}/api/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ portal: 'viewer', role: 'viewer' }),
+      });
+      data = await res.json().catch(() => ({}));
+    } catch {
+      // handled below
+    }
+    if (!data.token) {
+      window.alert(data.message || 'Could not reach the server. Please try again.');
+      return null;
+    }
     const viewerUser = {
       id: null,
       username: 'viewer',
@@ -146,6 +191,7 @@ export function AppProvider({ children }) {
       email: '',
       role: 'viewer',
       allowedPages: VIEWER_ALLOWED_PAGES,
+      ...sessionFromLogin(data),
     };
     persistUser(viewerUser);
     setScreen('viewer');
@@ -167,12 +213,7 @@ export function AppProvider({ children }) {
 
   function getAuthHeaders(extraHeaders = {}) {
     const headers = { ...extraHeaders };
-    if (role === 'viewer') {
-      headers['X-Viewer-Mode'] = 'true';
-      headers['X-User-Role'] = 'viewer';
-    } else if (role) {
-      headers['X-User-Role'] = role;
-    }
+    if (currentUser?.token) headers.Authorization = `Bearer ${currentUser.token}`;
     return headers;
   }
 

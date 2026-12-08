@@ -9,6 +9,7 @@ import {
   Users,
   Info,
   Eye,
+  KeyRound,
 } from 'lucide-react';
 
 import { useApp } from '../../context/AppContext';
@@ -21,6 +22,10 @@ import CabuyaoheatmapPage from '../HeatMap/CabuyaoheatmapPage';
 import ResultExportPage from './ResultExportPage';
 import Create_Signup_Admin from '../Admin/Create_Signup_Admin';
 import AboutUsPage from './AboutUsPage';
+import ChangePasswordPage from './ChangePasswordPage';
+
+// Shown from the sidebar footer, not the main menu.
+const ACCOUNT_TAB = { id: 'account', label: 'Change Password' };
 
 const NAV = [
   {
@@ -87,10 +92,11 @@ export default function LguLayout() {
   const [tab, setTab] = useState(() => visibleNav[0]?.id || 'analytics');
 
   useEffect(() => {
+    if (tab === ACCOUNT_TAB.id && !isViewer) return;
     if (visibleNav.length > 0 && !visibleNav.some((item) => item.id === tab)) {
       setTab(visibleNav[0].id);
     }
-  }, [visibleNav, tab]);
+  }, [visibleNav, tab, isViewer]);
 
   const roleMeta = ROLE_LABELS[role] || ROLE_LABELS.personnel;
   const displayName =
@@ -216,6 +222,28 @@ export default function LguLayout() {
             {roleMeta.roleBadge}
           </div>
 
+          {!isViewer && (
+            <button
+              style={{
+                width: '100%',
+                justifyContent: 'center',
+                fontSize: 12,
+                marginBottom: 8,
+                background: tab === ACCOUNT_TAB.id
+                  ? isDark ? 'rgba(88, 101, 242, 0.2)' : '#eff6ff'
+                  : isDark ? '#383a40' : undefined,
+                color: isDark ? '#f2f3f5' : undefined,
+                borderColor: tab === ACCOUNT_TAB.id
+                  ? isDark ? '#5865f2' : '#bfdbfe'
+                  : isDark ? '#4e5058' : undefined,
+              }}
+              onClick={() => setTab(ACCOUNT_TAB.id)}
+            >
+              <KeyRound size={14} />
+              Change password
+            </button>
+          )}
+
           <button
             style={{
               width: '100%',
@@ -252,7 +280,9 @@ export default function LguLayout() {
           }}
         >
           <div style={{ fontSize: 15, fontWeight: 600, color: primaryText }}>
-            {visibleNav.find((n) => n.id === tab)?.label}
+            {tab === ACCOUNT_TAB.id
+              ? ACCOUNT_TAB.label
+              : visibleNav.find((n) => n.id === tab)?.label}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <ThemeToggleButton />
@@ -309,6 +339,7 @@ export default function LguLayout() {
             <Create_Signup_Admin embedded />
           )}
           {tab === 'about' && canAccessPage('about') && <AboutUsPage />}
+          {tab === ACCOUNT_TAB.id && !isViewer && <ChangePasswordPage />}
         </div>
       </div>
     </div>

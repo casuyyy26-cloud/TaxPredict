@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useTheme, ThemeToggleButton } from "../../context/ThemeContext";
+import { useTheme } from "../../context/ThemeContext";
+import { authHeaders } from "../../context/AppContext";
 
 import cabuyaoGeojson from "./cabuyao-barangays.geojson.json";
 
@@ -204,7 +205,9 @@ export default function CabuyaoheatmapPage() {
     let mounted = true;
 
     async function fetchFromBase(baseUrl) {
-      const response = await fetch(`${baseUrl}/api/predictions?limit=10000`);
+      const response = await fetch(`${baseUrl}/api/predictions?limit=10000`, {
+        headers: authHeaders(),
+      });
       if (!response.ok) {
         throw new Error(`Prediction API returned ${response.status}`);
       }
@@ -890,8 +893,6 @@ export default function CabuyaoheatmapPage() {
           >
             Key Performance Statistics Overview
           </div>
-
-          <ThemeToggleButton />
         </div>
 
         <div

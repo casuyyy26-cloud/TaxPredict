@@ -14,6 +14,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { useTheme } from "../../context/ThemeContext";
+import { authHeaders } from "../../context/AppContext";
 
 const API_URL =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) ||
@@ -67,7 +68,11 @@ const num = (n) => Number(n || 0).toLocaleString();
 async function api(path, init, fallback = "Something went wrong.") {
   let res;
   try {
-    res = await fetch(`${API_URL}${path}`, { method: "POST", ...init });
+    res = await fetch(`${API_URL}${path}`, {
+      method: "POST",
+      ...init,
+      headers: authHeaders(init?.headers),
+    });
   } catch {
     throw new Error(
       `Can't reach the server at ${API_URL || window.location.origin}. Check that the backend is running.`
@@ -84,6 +89,9 @@ async function api(path, init, fallback = "Something went wrong.") {
 
 export default function DataIngestionPage({ onVisualize }) {
   const { isDark } = useTheme();
+  // Same primary blue as the other pages: blurple in dark mode.
+  const accent = isDark ? "#5865f2" : "#1d4ed8";
+  const primaryBtnColors = { background: accent, borderColor: accent };
   const inputRef = useRef(null);
   const [file, setFile] = useState(null);
   const [rows, setRows] = useState(null);
@@ -120,13 +128,13 @@ export default function DataIngestionPage({ onVisualize }) {
     setOpenStatBoxes((prev) => ({ ...prev, [key]: !prev[key] }));
 
   useEffect(() => {
-    fetch(`${API_URL}/api/businesses`)
+    fetch(`${API_URL}/api/businesses`, { headers: authHeaders() })
       .then((res) => res.json())
       .then((data) => {
         if (data && data.total > 0) {
           setRows(data.total);
           setAllDbRows(data.rows || []);
-          fetch(`${API_URL}/api/businesses/stats-summary`)
+          fetch(`${API_URL}/api/businesses/stats-summary`, { headers: authHeaders() })
             .then((res) => res.json())
             .then((d) => {
               if (d.stats) {
@@ -395,17 +403,17 @@ export default function DataIngestionPage({ onVisualize }) {
                 fontWeight: 700,
                 cursor: isClickable ? "pointer" : "default",
                 background: isActive
-                  ? "#1d4ed8"
+                  ? accent
                   : isDark
                   ? "#2b2d31"
                   : "#f8fafc",
                 color: isActive
                   ? "#ffffff"
                   : isDark
-                  ? "#60a5fa"
+                  ? "#c9cdfb"
                   : "#2563eb",
                 border: isActive
-                  ? "1px solid #1d4ed8"
+                  ? `1px solid ${accent}`
                   : isDark
                   ? "1px solid #3f4147"
                   : "1px solid #bfdbfe",
@@ -425,7 +433,7 @@ export default function DataIngestionPage({ onVisualize }) {
             padding: "10px 20px",
             borderRadius: 8,
             fontWeight: 700,
-            background: "#1d4ed8",
+            ...primaryBtnColors,
           }}
         >
           <BarChart3 size={15} /> Visualization
@@ -528,7 +536,7 @@ export default function DataIngestionPage({ onVisualize }) {
             onClick={() => {
               setFilters(NO_FILTERS);
               if (step === 2 && allDbRows.length > 0 && !file) {
-                fetch(`${API_URL}/api/businesses/stats-summary`)
+                fetch(`${API_URL}/api/businesses/stats-summary`, { headers: authHeaders() })
                   .then((r) => r.json())
                   .then((d) => d.stats && setStats(d.stats));
                 setApplied(NO_FILTERS);
@@ -548,7 +556,7 @@ export default function DataIngestionPage({ onVisualize }) {
               padding: "8px 18px",
               borderRadius: 8,
               fontWeight: 600,
-              background: "#1d4ed8",
+              ...primaryBtnColors,
             }}
           >
             {busy === "process" ? (
@@ -608,7 +616,7 @@ export default function DataIngestionPage({ onVisualize }) {
                 : "#f8fafc",
               border: isDark
                 ? drag
-                  ? "2px dashed #60a5fa"
+                  ? "2px dashed #5865f2"
                   : "2px dashed #4e5058"
                 : drag
                 ? "2px dashed #2563eb"
@@ -915,7 +923,7 @@ export default function DataIngestionPage({ onVisualize }) {
               className="btn-primary"
               onClick={predict}
               disabled={busy !== ""}
-              style={{ background: "#1d4ed8", fontWeight: 600 }}
+              style={{ ...primaryBtnColors, fontWeight: 600 }}
             >
               {busy === "predict" ? (
                 <>
@@ -1027,7 +1035,7 @@ function FilterAccordion({
                 style={{
                   width: 15,
                   height: 15,
-                  accentColor: "#1d4ed8",
+                  accentColor: isDark ? "#5865f2" : "#1d4ed8",
                   cursor: "pointer",
                 }}
               />

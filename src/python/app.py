@@ -14,8 +14,12 @@ if root_dir not in sys.path:
 # Load the .env file from the root folder
 load_dotenv(os.path.join(root_dir, ".env"))
 
-from flask import Flask, request, jsonify
+import secrets
+from functools import wraps
+
+from flask import Flask, request, jsonify, g
 from flask_cors import CORS
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 from sqlalchemy.engine import URL, make_url
@@ -26,7 +30,85 @@ from src.utils.clean_dataset import clean_dataset, validate_dataset, build_stats
 
 
 app = Flask(__name__)
-CORS(app)
+
+
+# ------------------------------------------------------------------
+# CORS: only the origins listed here may call the API from a browser.
+# On Vercel the frontend and API share one origin, so no entry is needed
+# for it. Add extra origins as a comma-separated CORS_ORIGINS env var.
+# ------------------------------------------------------------------
+_DEFAULT_CORS_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://tax-predict.vercel.app",
+]
+_extra_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
+CORS(app, resources={r"/api/*": {"origins": _DEFAULT_CORS_ORIGINS + _extra_origins}})
+
+
+# ------------------------------------------------------------------
+# AUTH TOKENS
+# Login returns a signed token. Every protected endpoint checks it, so a
+# caller can no longer just claim a role. SECRET_KEY must be set in .env
+# locally and in the Vercel project's Environment Variables.
+# ------------------------------------------------------------------
+TOKEN_MAX_AGE_SECONDS = 12 * 60 * 60  # 12 hours
+
+_secret_key = os.environ.get("SECRET_KEY")
+if not _secret_key:
+    if os.environ.get("VERCEL"):
+        # Serverless instances would each invent their own key and reject
+        # each other's tokens, so refuse to start instead of failing randomly.
+        raise RuntimeError("SECRET_KEY environment variable is not set. Add it in Vercel → Settings → Environment Variables.")
+    _secret_key = secrets.token_hex(32)
+    print(">>> Warning: SECRET_KEY not set; using a temporary key. Logins will reset when the server restarts.")
+
+_token_serializer = URLSafeTimedSerializer(_secret_key, salt="taxpredict-auth-v1")
+
+ROLE_RANK = {"viewer": 0, "personnel": 1, "head_of_office": 2}
+
+
+def issue_token(user_id, role, allowed_pages):
+    return _token_serializer.dumps({"uid": user_id, "role": role, "pages": list(allowed_pages or [])})
+
+
+def _read_token():
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Bearer "):
+        return None, "Please sign in to continue."
+    try:
+        data = _token_serializer.loads(header[7:].strip(), max_age=TOKEN_MAX_AGE_SECONDS)
+    except SignatureExpired:
+        return None, "Your session has expired. Please sign in again."
+    except BadSignature:
+        return None, "Invalid session. Please sign in again."
+    if not isinstance(data, dict) or data.get("role") not in ROLE_RANK:
+        return None, "Invalid session. Please sign in again."
+    return data, None
+
+
+def require_role(min_role, page=None):
+    """Allow the request only with a valid token whose role is at least
+    `min_role`. If `page` is given, Personnel must also have that page in
+    their allowed pages (Head of Office always passes)."""
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            if request.method == "OPTIONS":
+                return fn(*args, **kwargs)
+            auth, err = _read_token()
+            if err:
+                return jsonify({"status": "error", "message": err, "code": "auth_required"}), 401
+            role = auth["role"]
+            allowed = ROLE_RANK[role] >= ROLE_RANK[min_role]
+            if allowed and page and role != "head_of_office":
+                allowed = page in (auth.get("pages") or [])
+            if not allowed:
+                return jsonify({"status": "error", "message": "You do not have permission to do this.", "code": "forbidden"}), 403
+            g.auth = auth
+            return fn(*args, **kwargs)
+        return wrapper
+    return decorator
 
 
 # ------------------------------------------------------------------
@@ -128,7 +210,7 @@ def get_engine():
 DEFAULT_ROLE_PERMISSIONS = {
     "head_of_office": ["analytics", "districts", "ingestion", "heatmap", "reports", "personnel", "accounts", "about"],
     "personnel": ["analytics", "districts", "ingestion", "heatmap", "reports", "about"],
-    "viewer": ["analytics", "districts", "heatmap", "about"],
+    "viewer": ["analytics", "heatmap", "about"],
 }
 
 
@@ -222,35 +304,43 @@ def seed_default_accounts():
 
             count = conn.execute(text("SELECT COUNT(*) FROM users")).scalar()
             if count == 0 and {"email", "password_hash", "role"}.issubset(cols):
-                print(">>> Seeding default Head of Office & Personnel accounts...")
-                admin_id = conn.execute(
-                    text(f"""
-                        INSERT INTO users (
-                            role, full_name, email, password_hash, address,
-                            postal_code, barangay, employee_id, position
-                        ) VALUES (
-                            'head_of_office', 'Head of Office', 'admin@cabuyao.gov.ph', :pw,
-                            'Cabuyao City Hall', '4025', 'Poblacion Uno', 'ADM-2026-001', 'Head of Office'
-                        ) RETURNING {pk}
-                    """),
-                    {"pw": generate_password_hash("Admin@123")},
-                ).scalar()
-                _set_user_permissions(conn, admin_id, DEFAULT_ROLE_PERMISSIONS["head_of_office"])
+                # Passwords come from env vars, never from the code. If one is
+                # not set, that account is simply not created.
+                admin_pw = os.environ.get("SEED_ADMIN_PASSWORD")
+                officer_pw = os.environ.get("SEED_OFFICER_PASSWORD")
+                if not admin_pw:
+                    print(">>> Users table is empty. Set SEED_ADMIN_PASSWORD to create the first Head of Office account.")
+                else:
+                    print(">>> Seeding default Head of Office account...")
+                    admin_id = conn.execute(
+                        text(f"""
+                            INSERT INTO users (
+                                role, full_name, email, password_hash, address,
+                                postal_code, barangay, employee_id, position
+                            ) VALUES (
+                                'head_of_office', 'Head of Office', 'admin@cabuyao.gov.ph', :pw,
+                                'Cabuyao City Hall', '4025', 'Poblacion Uno', 'ADM-2026-001', 'Head of Office'
+                            ) RETURNING {pk}
+                        """),
+                        {"pw": generate_password_hash(admin_pw)},
+                    ).scalar()
+                    _set_user_permissions(conn, admin_id, DEFAULT_ROLE_PERMISSIONS["head_of_office"])
 
-                officer_id = conn.execute(
-                    text(f"""
-                        INSERT INTO users (
-                            role, full_name, email, password_hash, address,
-                            postal_code, barangay, employee_id, position
-                        ) VALUES (
-                            'personnel', 'Juan Dela Cruz', 'officer@cabuyao.gov.ph', :pw,
-                            'Cabuyao City Hall', '4025', 'Sala', 'BPLO-2024-001', 'BPLO Assessment Personnel'
-                        ) RETURNING {pk}
-                    """),
-                    {"pw": generate_password_hash("Officer@123")},
-                ).scalar()
-                _set_user_permissions(conn, officer_id, DEFAULT_ROLE_PERMISSIONS["personnel"])
-                print(">>> Seed complete! Head of Office: ADM-2026-001 | Personnel: BPLO-2024-001")
+                    if officer_pw:
+                        officer_id = conn.execute(
+                            text(f"""
+                                INSERT INTO users (
+                                    role, full_name, email, password_hash, address,
+                                    postal_code, barangay, employee_id, position
+                                ) VALUES (
+                                    'personnel', 'Juan Dela Cruz', 'officer@cabuyao.gov.ph', :pw,
+                                    'Cabuyao City Hall', '4025', 'Sala', 'BPLO-2024-001', 'BPLO Assessment Personnel'
+                                ) RETURNING {pk}
+                            """),
+                            {"pw": generate_password_hash(officer_pw)},
+                        ).scalar()
+                        _set_user_permissions(conn, officer_id, DEFAULT_ROLE_PERMISSIONS["personnel"])
+                    print(">>> Seed complete.")
         _seeded = True
     except Exception as e:
         print(f">>> Warning: Could not auto-seed users table: {e}")
@@ -343,6 +433,8 @@ def login():
                 "allowed_pages": viewer_perms,
                 "permissions": viewer_perms,
                 "user": viewer_user,
+                "token": issue_token(0, "viewer", viewer_perms),
+                "expires_in": TOKEN_MAX_AGE_SECONDS,
             }), 200
 
         if not identifier or not password:
@@ -421,6 +513,8 @@ def login():
             "allowed_pages": permissions,
             "permissions": permissions,
             "user": user_payload,
+            "token": issue_token(uid, actual_role, permissions),
+            "expires_in": TOKEN_MAX_AGE_SECONDS,
         }), 200
     except Exception as e:
         app.logger.exception("Login failed")
@@ -428,6 +522,7 @@ def login():
 
 
 @app.route("/api/register", methods=["POST"])
+@require_role("head_of_office")
 def register():
     """Creates a Head of Office or Personnel account with strict module permissions."""
     try:
@@ -554,6 +649,7 @@ def register():
 
 
 @app.route("/api/users", methods=["GET"])
+@require_role("head_of_office")
 def list_users():
     """Returns all Head of Office and Personnel accounts and their allowed modules."""
     try:
@@ -601,11 +697,13 @@ def list_users():
 
 
 @app.route("/api/users", methods=["POST"])
+@require_role("head_of_office")
 def create_user():
     return register()
 
 
 @app.route("/api/users/<int:user_id>", methods=["PUT"])
+@require_role("head_of_office")
 def update_user(user_id):
     try:
         data = request.get_json(silent=True) or {}
@@ -688,7 +786,48 @@ def update_user(user_id):
         return _error(e)
 
 
+@app.route("/api/me/password", methods=["POST"])
+@require_role("personnel")
+def change_own_password():
+    """Signed-in Head of Office or Personnel changes their own password.
+    The current password is required, so a borrowed session can't lock the owner out."""
+    try:
+        data = request.get_json(silent=True) or {}
+        current_password = data.get("current_password") or ""
+        new_password = data.get("new_password") or ""
+
+        if not current_password or not new_password:
+            return jsonify({"status": "error", "message": "Please enter your current and new password."}), 400
+        if len(new_password) < 8:
+            return jsonify({"status": "error", "message": "The new password must be at least 8 characters."}), 400
+        if new_password == current_password:
+            return jsonify({"status": "error", "message": "The new password must be different from the current one."}), 400
+
+        user_id = g.auth.get("uid")
+        with get_engine().begin() as conn:
+            pk = _get_users_schema(conn)["pk"]
+            user = conn.execute(
+                text(f"SELECT password_hash FROM users WHERE {pk} = :uid"),
+                {"uid": user_id},
+            ).mappings().first()
+
+            if not user:
+                return jsonify({"status": "error", "message": "Account not found. Please sign in again."}), 404
+            if not check_password_hash(user["password_hash"], current_password):
+                return jsonify({"status": "error", "message": "Your current password is incorrect."}), 400
+
+            conn.execute(
+                text(f"UPDATE users SET password_hash = :ph WHERE {pk} = :uid"),
+                {"ph": generate_password_hash(new_password), "uid": user_id},
+            )
+
+        return jsonify({"status": "success", "message": "Your password has been changed."}), 200
+    except Exception as e:
+        return _error(e)
+
+
 @app.route("/api/users/<int:user_id>", methods=["DELETE"])
+@require_role("head_of_office")
 def delete_user(user_id):
     try:
         with get_engine().begin() as conn:
@@ -730,6 +869,7 @@ def _parse_filter(value):
 
 
 @app.route("/api/businesses", methods=["GET"])
+@require_role("viewer")
 def get_businesses():
     try:
         page = int(request.args.get("page", 1))
@@ -749,6 +889,7 @@ def get_businesses():
 
 
 @app.route("/api/businesses/stats-summary", methods=["GET", "POST"])
+@require_role("viewer")
 def get_businesses_stats_summary():
     try:
         with get_engine().begin() as conn:
@@ -829,6 +970,7 @@ def _upsert_businesses(rows):
 
 
 @app.route("/api/businesses/import", methods=["POST"])
+@require_role("personnel", page="ingestion")
 def import_businesses():
     try:
         payload = request.get_json(silent=True)
@@ -851,6 +993,7 @@ def import_businesses():
 
 
 @app.route("/api/businesses/preview", methods=["POST"])
+@require_role("personnel", page="ingestion")
 def preview_businesses_file():
     try:
         if "file" not in request.files:
@@ -878,6 +1021,7 @@ def preview_businesses_file():
 
 
 @app.route("/api/businesses/upload", methods=["POST"])
+@require_role("personnel", page="ingestion")
 def upload_businesses_file():
     print("\n>>> 1. NEW UPLOAD REQUEST RECEIVED FROM FRONTEND")
     try:
@@ -951,6 +1095,7 @@ def upload_businesses_file():
 
 
 @app.route("/api/businesses/<business_id>", methods=["DELETE"])
+@require_role("personnel", page="ingestion")
 def delete_business(business_id):
     try:
         year = request.args.get("year")
@@ -979,6 +1124,7 @@ def delete_business(business_id):
 
 
 @app.route("/api/predictions/generate", methods=["POST"])
+@require_role("personnel", page="ingestion")
 def generate_predictions():
     print("\n>>> [1/3] ML PREDICTION TRIGGERED: Starting model training...")
     try:
@@ -995,6 +1141,7 @@ def generate_predictions():
 
 
 @app.route("/api/predictions", methods=["GET"])
+@require_role("viewer")
 def get_predictions():
     try:
         page = int(request.args.get("page", 1))
@@ -1037,6 +1184,7 @@ def get_predictions():
 
 
 @app.route("/api/districts", methods=["GET"])
+@require_role("viewer")
 def get_districts():
     try:
         page = int(request.args.get("page", 1))
@@ -1087,6 +1235,7 @@ def get_districts():
 
 
 @app.route("/api/stats/count-by", methods=["POST"])
+@require_role("viewer")
 def get_count_by():
     try:
         payload = request.get_json(silent=True)
@@ -1111,6 +1260,7 @@ def get_count_by():
 
 
 @app.route("/api/stats/barangay-size", methods=["POST"])
+@require_role("viewer")
 def get_barangay_size():
     try:
         payload = request.get_json(silent=True)
@@ -1146,4 +1296,4 @@ def get_barangay_size():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", debug=True, port=5000)
+    app.run(host="0.0.0.0", debug=os.environ.get("FLASK_DEBUG") == "1", port=5000)

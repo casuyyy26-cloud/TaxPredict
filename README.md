@@ -74,14 +74,22 @@ Output goes to the `build/` folder — deploy to any static host (Nginx, Vercel,
 
 ---
 
-## Demo Credentials
+## Sign-in & Required Settings
 
-No real authentication — click **Sign In** on either portal to enter.
+Head of Office and Personnel sign in with their account. Viewers enter read-only mode without a password.
+After sign-in the server issues a signed token (valid 12 hours) and checks it on every API request.
 
-| Portal            | Use case                                                                  |
-| ----------------- | ------------------------------------------------------------------------- |
-| Business Taxpayer | Apply for permits, upload documents, track status                         |
-| LGU Officer       | Review applications, schedule inspections, approve/reject, view analytics |
+Set these in `.env` locally and in Vercel → Settings → Environment Variables:
+
+| Variable                | Required | Purpose                                                                 |
+| ----------------------- | -------- | ----------------------------------------------------------------------- |
+| `SECRET_KEY`            | Yes      | Signs login tokens. Use a long random value; keep it private.           |
+| `SEED_ADMIN_PASSWORD`   | Empty DB | Password for the first Head of Office account (`admin@cabuyao.gov.ph`). |
+| `SEED_OFFICER_PASSWORD` | Optional | Password for the sample Personnel account (`officer@cabuyao.gov.ph`).   |
+| `CORS_ORIGINS`          | Optional | Extra browser origins allowed to call the API, comma-separated.         |
+| `FLASK_DEBUG`           | Optional | Set to `1` to run the local Flask server in debug mode.                 |
+
+Generate a `SECRET_KEY` with: `python -c "import secrets; print(secrets.token_hex(32))"`
 
 ---
 
