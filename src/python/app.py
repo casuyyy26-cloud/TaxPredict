@@ -14,6 +14,7 @@ if root_dir not in sys.path:
 # Load the .env file from the root folder
 load_dotenv(os.path.join(root_dir, ".env"))
 
+import hashlib
 import secrets
 from functools import wraps
 
@@ -68,8 +69,17 @@ _token_serializer = URLSafeTimedSerializer(_secret_key, salt="taxpredict-auth-v1
 ROLE_RANK = {"viewer": 0, "personnel": 1, "head_of_office": 2}
 
 
-def issue_token(user_id, role, allowed_pages):
-    return _token_serializer.dumps({"uid": user_id, "role": role, "pages": list(allowed_pages or [])})
+def _password_fingerprint(password_hash):
+    """Short digest of the stored password hash. Tokens carry it, so changing
+    or resetting a password ends every session issued before the change."""
+    return hashlib.sha256((password_hash or "").encode("utf-8")).hexdigest()[:16]
+
+
+def issue_token(user_id, role, allowed_pages, password_hash=None):
+    payload = {"uid": user_id, "role": role, "pages": list(allowed_pages or [])}
+    if role != "viewer":
+        payload["pwv"] = _password_fingerprint(password_hash)
+    return _token_serializer.dumps(payload)
 
 
 def _read_token():
@@ -87,6 +97,26 @@ def _read_token():
     return data, None
 
 
+def _load_session_account(auth):
+    """Return ({"pages": [...]}, None) if the token's account still exists with
+    the same role and password, else (None, message)."""
+    ended = "Your session has ended because your account changed. Please sign in again."
+    with get_engine().begin() as conn:
+        pk = _get_users_schema(conn)["pk"]
+        user = conn.execute(
+            text(f"SELECT role, password_hash FROM users WHERE {pk} = :uid"),
+            {"uid": auth.get("uid")},
+        ).mappings().first()
+        if not user:
+            return None, ended
+        if normalize_role(user["role"]) != auth["role"]:
+            return None, ended
+        if auth.get("pwv") != _password_fingerprint(user["password_hash"]):
+            return None, ended
+        pages = _get_user_permissions(conn, auth.get("uid"), auth["role"])
+    return {"pages": pages}, None
+
+
 def require_role(min_role, page=None):
     """Allow the request only with a valid token whose role is at least
     `min_role`. If `page` is given, Personnel must also have that page in
@@ -101,8 +131,18 @@ def require_role(min_role, page=None):
                 return jsonify({"status": "error", "message": err, "code": "auth_required"}), 401
             role = auth["role"]
             allowed = ROLE_RANK[role] >= ROLE_RANK[min_role]
-            if allowed and page and role != "head_of_office":
-                allowed = page in (auth.get("pages") or [])
+            if allowed and role != "viewer":
+                # Re-check the account on every request, so a deleted account,
+                # a role change or a password change/reset ends old sessions,
+                # and page permission changes apply straight away.
+                try:
+                    current, err = _load_session_account(auth)
+                except Exception as e:
+                    return _error(e)
+                if err:
+                    return jsonify({"status": "error", "message": err, "code": "auth_required"}), 401
+                if page and role != "head_of_office":
+                    allowed = page in current["pages"]
             if not allowed:
                 return jsonify({"status": "error", "message": "You do not have permission to do this.", "code": "forbidden"}), 403
             g.auth = auth
@@ -393,6 +433,69 @@ def _error(e, status=500):
 # ------------------------------------------------------------------
 # AUTHENTICATION & ACCOUNT MANAGEMENT (HEAD OF OFFICE, PERSONNEL, VIEWER)
 # ------------------------------------------------------------------
+# ------------------------------------------------------------------
+# FAILED SIGN-IN LIMIT
+# Counted in the database, because Vercel runs several server instances
+# that don't share memory. Keyed on account + client address, so someone
+# guessing from one address can't lock the real owner out everywhere.
+# ------------------------------------------------------------------
+MAX_FAILED_LOGINS = 5
+LOGIN_LOCKOUT_MINUTES = 15
+_login_attempts_ready = False
+
+
+def _client_ip():
+    # Vercel sets these headers itself; locally there is no proxy.
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    return (
+        request.headers.get("X-Real-IP")
+        or (forwarded.split(",")[0].strip() if forwarded else "")
+        or request.remote_addr
+        or "unknown"
+    )
+
+
+def _login_attempt_key(identifier):
+    return f"{identifier.strip().lower()}|{_client_ip()}"
+
+
+def _ensure_login_attempts_table(conn):
+    global _login_attempts_ready
+    if _login_attempts_ready:
+        return
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            id BIGSERIAL PRIMARY KEY,
+            attempt_key TEXT NOT NULL,
+            attempted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """))
+    conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS login_attempts_key_time ON login_attempts (attempt_key, attempted_at)"
+    ))
+    _login_attempts_ready = True
+
+
+def _recent_failed_logins(conn, key):
+    _ensure_login_attempts_table(conn)
+    return conn.execute(
+        text(f"""
+            SELECT COUNT(*) FROM login_attempts
+            WHERE attempt_key = :key
+              AND attempted_at > NOW() - INTERVAL '{LOGIN_LOCKOUT_MINUTES} minutes'
+        """),
+        {"key": key},
+    ).scalar() or 0
+
+
+def _record_failed_login(key):
+    # Separate transaction, so the record is kept even though the login fails.
+    with get_engine().begin() as conn:
+        _ensure_login_attempts_table(conn)
+        conn.execute(text("INSERT INTO login_attempts (attempt_key) VALUES (:key)"), {"key": key})
+        conn.execute(text("DELETE FROM login_attempts WHERE attempted_at < NOW() - INTERVAL '1 day'"))
+
+
 @app.route("/api/login", methods=["POST"])
 def login():
     try:
@@ -443,7 +546,14 @@ def login():
                 "message": "Please enter your Username / Employee ID / Email and password.",
             }), 400
 
+        attempt_key = _login_attempt_key(identifier)
         with get_engine().begin() as conn:
+            if _recent_failed_logins(conn, attempt_key) >= MAX_FAILED_LOGINS:
+                return jsonify({
+                    "status": "error",
+                    "message": f"Too many failed sign-in attempts. Please wait {LOGIN_LOCKOUT_MINUTES} minutes and try again.",
+                }), 429
+
             schema = _get_users_schema(conn)
             pk = schema["pk"]
             cols = schema["cols"]
@@ -462,8 +572,16 @@ def login():
             ).mappings().first()
 
             if not user or not check_password_hash(user["password_hash"], password):
-                return jsonify({"status": "error", "message": "Invalid credentials."}), 401
+                failed = True
+            else:
+                failed = False
+                conn.execute(text("DELETE FROM login_attempts WHERE attempt_key = :key"), {"key": attempt_key})
 
+        if failed:
+            _record_failed_login(attempt_key)
+            return jsonify({"status": "error", "message": "Invalid credentials."}), 401
+
+        with get_engine().begin() as conn:
             actual_role = normalize_role(user.get("role"))
             if actual_role == "viewer":
                 return jsonify({
@@ -513,7 +631,7 @@ def login():
             "allowed_pages": permissions,
             "permissions": permissions,
             "user": user_payload,
-            "token": issue_token(uid, actual_role, permissions),
+            "token": issue_token(uid, actual_role, permissions, user["password_hash"]),
             "expires_in": TOKEN_MAX_AGE_SECONDS,
         }), 200
     except Exception as e:
@@ -734,6 +852,8 @@ def update_user(user_id):
             postal_code = data.get("postal_code") if "postal_code" in data else existing.get("postal_code")
 
             new_password = (data.get("password") or "").strip()
+            if new_password and len(new_password) < 8:
+                return jsonify({"status": "error", "message": "The new password must be at least 8 characters."}), 400
             password_hash = generate_password_hash(new_password) if new_password else existing["password_hash"]
 
             update_data = {
@@ -816,12 +936,21 @@ def change_own_password():
             if not check_password_hash(user["password_hash"], current_password):
                 return jsonify({"status": "error", "message": "Your current password is incorrect."}), 400
 
+            new_hash = generate_password_hash(new_password)
             conn.execute(
                 text(f"UPDATE users SET password_hash = :ph WHERE {pk} = :uid"),
-                {"ph": generate_password_hash(new_password), "uid": user_id},
+                {"ph": new_hash, "uid": user_id},
             )
+            pages = _get_user_permissions(conn, user_id, g.auth["role"])
 
-        return jsonify({"status": "success", "message": "Your password has been changed."}), 200
+        # The change ends every older session, including this one, so hand
+        # this browser a fresh token to stay signed in.
+        return jsonify({
+            "status": "success",
+            "message": "Your password has been changed. Other devices have been signed out.",
+            "token": issue_token(user_id, g.auth["role"], pages, new_hash),
+            "expires_in": TOKEN_MAX_AGE_SECONDS,
+        }), 200
     except Exception as e:
         return _error(e)
 

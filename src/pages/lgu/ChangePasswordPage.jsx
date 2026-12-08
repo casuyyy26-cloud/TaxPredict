@@ -6,7 +6,7 @@ import { useTheme } from "../../context/ThemeContext";
 const EMPTY_FORM = { current: "", next: "", confirm: "" };
 
 export default function ChangePasswordPage() {
-  const { currentUser, getAuthHeaders } = useApp();
+  const { currentUser, getAuthHeaders, replaceToken } = useApp();
   const { isDark } = useTheme();
 
   const [form, setForm] = useState(EMPTY_FORM);
@@ -49,8 +49,12 @@ export default function ChangePasswordPage() {
       if (!res.ok || data.status !== "success") {
         throw new Error(data.message || "Could not change your password.");
       }
+      replaceToken(data);
       setForm(EMPTY_FORM);
-      setMessage({ ok: true, text: "Your password has been changed. Use the new one next time you sign in." });
+      setMessage({
+        ok: true,
+        text: "Your password has been changed. You stay signed in here; other devices have been signed out.",
+      });
     } catch (err) {
       setMessage({ ok: false, text: err.message });
     } finally {

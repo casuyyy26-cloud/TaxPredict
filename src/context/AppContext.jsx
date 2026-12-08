@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 
 export const API_URL =
   import.meta.env.VITE_API_URL ||
@@ -107,6 +107,31 @@ export function AppProvider({ children }) {
     return () => clearTimeout(timer);
   }, [currentUser?.expiresAt]);
 
+  // The server ends a session early when the account is deleted, its role
+  // changes, or its password is changed or reset. Any API call then answers
+  // 401 "auth_required"; sign out once and explain why.
+  const sessionEndedNotice = useRef(false);
+  useEffect(() => {
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const res = await originalFetch(...args);
+      const url = typeof args[0] === 'string' ? args[0] : args[0]?.url || '';
+      if (res.status === 401 && url.includes('/api/') && !url.includes('/api/login') && loadStoredSession()) {
+        const body = await res.clone().json().catch(() => ({}));
+        if (body.code === 'auth_required' && !sessionEndedNotice.current) {
+          sessionEndedNotice.current = true;
+          persistUser(null);
+          setScreen('login');
+          window.alert(body.message || 'Your session has ended. Please sign in again.');
+        }
+      }
+      return res;
+    };
+    return () => {
+      window.fetch = originalFetch;
+    };
+  }, []);
+
   function persistUser(userObj) {
     setCurrentUser(userObj);
     try {
@@ -162,6 +187,7 @@ export function AppProvider({ children }) {
       ...sessionFromLogin(data),
     };
 
+    sessionEndedNotice.current = false;
     persistUser(sessionUser);
     setScreen(normalizedRole);
     return sessionUser;
@@ -193,6 +219,7 @@ export function AppProvider({ children }) {
       allowedPages: VIEWER_ALLOWED_PAGES,
       ...sessionFromLogin(data),
     };
+    sessionEndedNotice.current = false;
     persistUser(viewerUser);
     setScreen('viewer');
     return viewerUser;
@@ -201,6 +228,13 @@ export function AppProvider({ children }) {
   function logout() {
     persistUser(null);
     setScreen('login');
+  }
+
+  // After the user changes their own password the old token stops working,
+  // so keep the fresh one the server returned.
+  function replaceToken(data) {
+    if (!currentUser || !data?.token) return;
+    persistUser({ ...currentUser, ...sessionFromLogin(data) });
   }
 
   function canAccessPage(pageId) {
@@ -238,6 +272,7 @@ export function AppProvider({ children }) {
         loginWithCredentials,
         enterViewerMode,
         logout,
+        replaceToken,
         canAccessPage,
         getAuthHeaders,
         apps,

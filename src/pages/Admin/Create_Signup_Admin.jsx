@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { UserPlus, Trash2, Shield, CheckSquare } from "lucide-react";
+import { UserPlus, Trash2, Shield, CheckSquare, KeyRound } from "lucide-react";
 import { useApp, API_URL, PAGE_DEFINITIONS } from "../../context/AppContext";
 import { useTheme } from "../../context/ThemeContext";
 import "../../index.css";
@@ -22,6 +22,10 @@ export default function Create_Signup_Admin({ embedded = false }) {
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
+  // Inline "Reset password" form: which account it's open for, and its fields.
+  const [resetFor, setResetFor] = useState(null);
+  const [resetForm, setResetForm] = useState({ password: "", confirm: "" });
+  const [resetting, setResetting] = useState(false);
 
   const fetchUsers = async () => {
     setLoadingUsers(true);
@@ -125,6 +129,44 @@ export default function Create_Signup_Admin({ embedded = false }) {
       await fetchUsers();
     } catch (err) {
       setMessage(`❌ ${err.message}`);
+    }
+  };
+
+  const openReset = (userObj) => {
+    setResetFor(resetFor === userObj.id ? null : userObj.id);
+    setResetForm({ password: "", confirm: "" });
+  };
+
+  const handleResetPassword = async (userObj) => {
+    setMessage("");
+    if (resetForm.password.length < 8) {
+      setMessage("❌ The new password must be at least 8 characters.");
+      return;
+    }
+    if (resetForm.password !== resetForm.confirm) {
+      setMessage("❌ The new passwords do not match.");
+      return;
+    }
+    setResetting(true);
+    try {
+      const res = await fetch(`${API_URL}/api/users/${userObj.id}`, {
+        method: "PUT",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ password: resetForm.password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.status !== "success") {
+        throw new Error(data.message || "Failed to reset the password.");
+      }
+      setMessage(
+        `✅ Password for "${userObj.username}" was reset. They have been signed out and must use the new password.`
+      );
+      setResetFor(null);
+      setResetForm({ password: "", confirm: "" });
+    } catch (err) {
+      setMessage(`❌ ${err.message}`);
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -338,6 +380,10 @@ export default function Create_Signup_Admin({ embedded = false }) {
                     borderRadius: 10,
                     border: `1px solid ${borderColor}`,
                     background: subSurfaceBg,
+                  }}
+                >
+                <div
+                  style={{
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "flex-start",
@@ -398,26 +444,105 @@ export default function Create_Signup_Admin({ embedded = false }) {
                   </div>
 
                   {!isHead && u.id && (
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button
+                        type="button"
+                        onClick={() => openReset(u)}
+                        title="Reset password"
+                        style={{
+                          border: isDark ? "1px solid #4e5058" : "1px solid #cbd5e1",
+                          background: resetFor === u.id
+                            ? isDark ? "rgba(88, 101, 242, 0.2)" : "#eff6ff"
+                            : isDark ? "#383a40" : "#fff",
+                          color: isDark ? "#dbdee1" : "#334155",
+                          borderRadius: 7,
+                          padding: "6px 9px",
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          fontSize: 12,
+                        }}
+                      >
+                        <KeyRound size={13} /> Reset password
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteUser(u)}
+                        title="Remove personnel account"
+                        style={{
+                          border: isDark ? "1px solid #f87171" : "1px solid #fecaca",
+                          background: isDark ? "#3e292d" : "#fef2f2",
+                          color: isDark ? "#fca5a5" : "#dc2626",
+                          borderRadius: 7,
+                          padding: "6px 9px",
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          fontSize: 12,
+                        }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {resetFor === u.id && (
+                  <div
+                    style={{
+                      marginTop: 12,
+                      paddingTop: 12,
+                      borderTop: `1px solid ${borderColor}`,
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr auto auto",
+                      gap: 8,
+                      alignItems: "center",
+                    }}
+                  >
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder="New password (8+ characters)"
+                      value={resetForm.password}
+                      onChange={(e) => setResetForm({ ...resetForm, password: e.target.value })}
+                      className="form-input"
+                    />
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder="Confirm new password"
+                      value={resetForm.confirm}
+                      onChange={(e) => setResetForm({ ...resetForm, confirm: e.target.value })}
+                      className="form-input"
+                    />
                     <button
                       type="button"
-                      onClick={() => handleDeleteUser(u)}
-                      title="Remove personnel account"
+                      className="btn-primary"
+                      disabled={resetting}
+                      onClick={() => handleResetPassword(u)}
                       style={{
-                        border: isDark ? "1px solid #f87171" : "1px solid #fecaca",
-                        background: isDark ? "#3e292d" : "#fef2f2",
-                        color: isDark ? "#fca5a5" : "#dc2626",
-                        borderRadius: 7,
-                        padding: "6px 9px",
-                        cursor: "pointer",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 4,
                         fontSize: 12,
+                        ...(isDark ? { background: "#5865f2", borderColor: "#5865f2" } : {}),
                       }}
                     >
-                      <Trash2 size={13} />
+                      {resetting ? "Saving..." : "Save"}
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => setResetFor(null)}
+                      style={{
+                        fontSize: 12,
+                        background: isDark ? "#383a40" : undefined,
+                        color: isDark ? "#f2f3f5" : undefined,
+                        borderColor: isDark ? "#4e5058" : undefined,
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
                 </div>
               );
             })}
