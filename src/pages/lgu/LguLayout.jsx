@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import {
   BarChart2,
   MapPin,
@@ -18,7 +18,8 @@ import { useTheme, ThemeToggleButton } from '../../context/ThemeContext';
 import AnalyticsPage from './AnalyticsPage';
 import BarangaysPage from './BarangaysPage';
 import DataIngestionPage from '../DataIngestion/DataIngestionPage';
-import CabuyaoheatmapPage from '../HeatMap/CabuyaoheatmapPage';
+// Loaded on first visit: the map library and boundary data are large.
+const CabuyaoheatmapPage = lazy(() => import('../HeatMap/CabuyaoheatmapPage'));
 import ResultExportPage from './ResultExportPage';
 import Create_Signup_Admin from '../Admin/Create_Signup_Admin';
 import AboutUsPage from './AboutUsPage';
@@ -330,7 +331,15 @@ export default function LguLayout() {
             />
           )}
           {tab === 'heatmap' && canAccessPage('heatmap') && (
-            <CabuyaoheatmapPage variant="internal" readOnly={isViewer} />
+            <Suspense
+              fallback={
+                <div style={{ padding: 24, fontSize: 13, color: mutedText }}>
+                  Loading map…
+                </div>
+              }
+            >
+              <CabuyaoheatmapPage variant="internal" readOnly={isViewer} />
+            </Suspense>
           )}
           {tab === 'reports' && canAccessPage('reports') && (
             <ResultExportPage readOnly={isViewer} />

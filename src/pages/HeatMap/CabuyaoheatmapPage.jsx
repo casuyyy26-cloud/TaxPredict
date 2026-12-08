@@ -60,6 +60,42 @@ const COLORS = {
 const DEFAULT_3D_PITCH = 48;
 const DEFAULT_3D_BEARING = -14;
 
+// Map view modes. "terrain" drapes the heatmap colors over real elevation
+// with 3D buildings; "extruded" is the original pillar view; "flat" is 2D.
+const VIEW_MODES = [
+  { id: "terrain", label: "3D Terrain" },
+  { id: "extruded", label: "3D Pillars" },
+  { id: "flat", label: "2D Flat" },
+];
+
+// Free elevation tiles (AWS Open Data, Terrarium encoding). No API key.
+const TERRAIN_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+const TERRAIN_ATTRIBUTION =
+  'Terrain: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">AWS Terrain Tiles</a>';
+// Free OpenStreetMap vector tiles with building footprints. No API key.
+const BUILDINGS_TILEJSON = "https://tiles.openfreemap.org/planet";
+const BOUNDARY_ATTRIBUTION =
+  "Barangay boundaries: NAMRIA &amp; PSA, via OCHA COD-AB (CC BY-IGO)";
+const DEFAULT_TERRAIN_EXAGGERATION = 1.5;
+
+function buildingColor(dark) {
+  return dark ? "#5c6070" : "#e5e7eb";
+}
+
+// Show the layers for one view mode and switch terrain on or off.
+// Terrain and building tiles are only downloaded while their layers are on.
+function applyViewMode(map, mode, exaggeration) {
+  const setVisible = (layerId, visible) => {
+    if (map.getLayer(layerId)) {
+      map.setLayoutProperty(layerId, "visibility", visible ? "visible" : "none");
+    }
+  };
+  setVisible("terrain-hillshade", mode === "terrain");
+  setVisible("buildings-3d", mode === "terrain");
+  setVisible("cabuyao-3d-extrusion", mode === "extruded");
+  map.setTerrain(mode === "terrain" ? { source: "terrain-dem", exaggeration } : null);
+}
+
 function normalizeName(value) {
   if (!value) return "";
   return String(value)
@@ -184,7 +220,9 @@ export default function CabuyaoheatmapPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
-  const [is3D, setIs3D] = useState(true);
+  const [viewMode, setViewMode] = useState("terrain");
+  const [terrainExaggeration, setTerrainExaggeration] = useState(DEFAULT_TERRAIN_EXAGGERATION);
+  const is3D = viewMode !== "flat";
   const [heightMetric, setHeightMetric] = useState("actualGap");
   const [selectedKey, setSelectedKey] = useState(null);
   const [mapReady, setMapReady] = useState(false);
@@ -196,10 +234,16 @@ export default function CabuyaoheatmapPage() {
   const lookupRef = useRef({});
   const enrichedRef = useRef(null);
   const isDarkRef = useRef(isDark);
+  const viewModeRef = useRef(viewMode);
+  const exaggerationRef = useRef(terrainExaggeration);
 
   useEffect(() => {
     isDarkRef.current = isDark;
   }, [isDark]);
+
+  useEffect(() => {
+    exaggerationRef.current = terrainExaggeration;
+  }, [terrainExaggeration]);
 
   useEffect(() => {
     let mounted = true;
@@ -465,15 +509,16 @@ export default function CabuyaoheatmapPage() {
             _fill2D: isSelected ? "#60a5fa" : color.fill,
             _fill3D: isSelected ? "#5865f2" : color.extrusion,
             _borderColor: isSelected ? "#5865f2" : color.border,
-            _height: is3D ? computed3DHeight : 0,
-            _opacity2D: matchesFilter ? 0.65 : 0.15,
+            _height: viewMode === "extruded" ? computed3DHeight : 0,
+            // Lighter over terrain, so hillshade and buildings show through.
+            _opacity2D: matchesFilter ? (viewMode === "terrain" ? 0.5 : 0.65) : 0.15,
             _opacity3D: matchesFilter ? 0.88 : 0.18,
             _lineWidth: isSelected ? 3.5 : 2,
           },
         };
       }),
     };
-  }, [geojson, barangayLookup, statusFilter, is3D, heightMetric, selectedKey]);
+  }, [geojson, barangayLookup, statusFilter, viewMode, heightMetric, selectedKey]);
 
   useEffect(() => {
     enrichedRef.current = enrichedGeojson;
@@ -545,6 +590,36 @@ export default function CabuyaoheatmapPage() {
             maxzoom: 19,
             attribution: "&copy; OpenStreetMap contributors",
           },
+          // Two DEM sources from the same tiles: MapLibre recommends keeping
+          // the terrain mesh and the hillshade on separate sources.
+          "terrain-dem": {
+            type: "raster-dem",
+            tiles: [TERRAIN_TILES],
+            encoding: "terrarium",
+            tileSize: 256,
+            maxzoom: 15,
+            attribution: TERRAIN_ATTRIBUTION,
+          },
+          "hillshade-dem": {
+            type: "raster-dem",
+            tiles: [TERRAIN_TILES],
+            encoding: "terrarium",
+            tileSize: 256,
+            maxzoom: 15,
+          },
+          openfreemap: {
+            type: "vector",
+            url: BUILDINGS_TILEJSON,
+            // Only request building tiles around Cabuyao.
+            bounds: initialBounds.isEmpty()
+              ? undefined
+              : [
+                  initialBounds.getWest() - 0.01,
+                  initialBounds.getSouth() - 0.01,
+                  initialBounds.getEast() + 0.01,
+                  initialBounds.getNorth() + 0.01,
+                ],
+          },
         },
         layers: [
           {
@@ -557,6 +632,18 @@ export default function CabuyaoheatmapPage() {
               "raster-brightness-max": startDark ? 0.36 : 1,
               "raster-contrast": startDark ? 0.22 : 0,
               "raster-opacity": 0.92,
+            },
+          },
+          {
+            id: "terrain-hillshade",
+            type: "hillshade",
+            source: "hillshade-dem",
+            layout: { visibility: "none" },
+            paint: {
+              "hillshade-exaggeration": 0.45,
+              "hillshade-shadow-color": startDark ? "#000000" : "#475569",
+              "hillshade-highlight-color": startDark ? "#6b7280" : "#ffffff",
+              "hillshade-accent-color": startDark ? "#1e1f22" : "#94a3b8",
             },
           },
         ],
@@ -612,6 +699,7 @@ export default function CabuyaoheatmapPage() {
       map.addSource("cabuyao-barangays", {
         type: "geojson",
         data: initialData,
+        attribution: BOUNDARY_ATTRIBUTION,
       });
 
       map.addLayer({
@@ -671,6 +759,35 @@ export default function CabuyaoheatmapPage() {
           "fill-extrusion-vertical-gradient": true,
         },
       });
+
+      // OpenStreetMap buildings. Most have no recorded height, so those get
+      // a default of about one or two storeys. They grow in as you zoom in.
+      map.addLayer({
+        id: "buildings-3d",
+        type: "fill-extrusion",
+        source: "openfreemap",
+        "source-layer": "building",
+        minzoom: 13,
+        // hide_3d marks outlines whose parts are drawn separately.
+        filter: ["!=", ["get", "hide_3d"], true],
+        layout: { visibility: "none" },
+        paint: {
+          "fill-extrusion-color": buildingColor(startDark),
+          "fill-extrusion-height": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            13,
+            0,
+            14.5,
+            ["coalesce", ["get", "render_height"], 6],
+          ],
+          "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+          "fill-extrusion-opacity": 0.92,
+        },
+      });
+
+      applyViewMode(map, viewModeRef.current, exaggerationRef.current);
 
       map.resize();
       if (!initialBounds.isEmpty()) {
@@ -783,7 +900,24 @@ export default function CabuyaoheatmapPage() {
         isDark ? "#2b2d31" : "#f8fafc"
       );
     }
+
+    if (map.getLayer("terrain-hillshade")) {
+      map.setPaintProperty("terrain-hillshade", "hillshade-shadow-color", isDark ? "#000000" : "#475569");
+      map.setPaintProperty("terrain-hillshade", "hillshade-highlight-color", isDark ? "#6b7280" : "#ffffff");
+      map.setPaintProperty("terrain-hillshade", "hillshade-accent-color", isDark ? "#1e1f22" : "#94a3b8");
+    }
+
+    if (map.getLayer("buildings-3d")) {
+      map.setPaintProperty("buildings-3d", "fill-extrusion-color", buildingColor(isDark));
+    }
   }, [isDark, mapReady]);
+
+  // Apply a new terrain height exaggeration while in terrain mode.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || viewModeRef.current !== "terrain") return;
+    map.setTerrain({ source: "terrain-dem", exaggeration: terrainExaggeration });
+  }, [terrainExaggeration, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -794,18 +928,14 @@ export default function CabuyaoheatmapPage() {
     }
   }, [enrichedGeojson, mapReady]);
 
-  const handleToggle3D = (next3D) => {
-    setIs3D(next3D);
+  const handleSetViewMode = (nextMode) => {
+    setViewMode(nextMode);
+    viewModeRef.current = nextMode;
+    const next3D = nextMode !== "flat";
     const map = mapRef.current;
     if (!map) return;
 
-    if (map.getLayer("cabuyao-3d-extrusion")) {
-      map.setLayoutProperty(
-        "cabuyao-3d-extrusion",
-        "visibility",
-        next3D ? "visible" : "none"
-      );
-    }
+    applyViewMode(map, nextMode, exaggerationRef.current);
 
     const bounds = getCollectionBounds(geojson);
     if (!bounds.isEmpty()) {
@@ -1103,56 +1233,64 @@ export default function CabuyaoheatmapPage() {
                 boxShadow: "0 4px 12px rgba(0, 0, 0, 0.22)",
               }}
             >
-              <button
-                type="button"
-                onClick={() => handleToggle3D(true)}
-                style={{
-                  padding: "5px 10px",
-                  fontSize: 11.5,
-                  fontWeight: 700,
-                  borderRadius: 6,
-                  border: "none",
-                  cursor: "pointer",
-                  background: is3D
-                    ? isDark
-                      ? "#5865f2"
-                      : "#3b82f6"
-                    : "transparent",
-                  color: is3D
-                    ? "#ffffff"
-                    : isDark
-                    ? "#dbdee1"
-                    : "#334155",
-                }}
-              >
-                3D Extruded
-              </button>
-              <button
-                type="button"
-                onClick={() => handleToggle3D(false)}
-                style={{
-                  padding: "5px 10px",
-                  fontSize: 11.5,
-                  fontWeight: 700,
-                  borderRadius: 6,
-                  border: "none",
-                  cursor: "pointer",
-                  background: !is3D
-                    ? isDark
-                      ? "#5865f2"
-                      : "#3b82f6"
-                    : "transparent",
-                  color: !is3D
-                    ? "#ffffff"
-                    : isDark
-                    ? "#dbdee1"
-                    : "#334155",
-                }}
-              >
-                2D Flat
-              </button>
+              {VIEW_MODES.map((mode) => {
+                const active = viewMode === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => handleSetViewMode(mode.id)}
+                    style={{
+                      padding: "5px 10px",
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      borderRadius: 6,
+                      border: "none",
+                      cursor: "pointer",
+                      background: active
+                        ? isDark
+                          ? "#5865f2"
+                          : "#3b82f6"
+                        : "transparent",
+                      color: active
+                        ? "#ffffff"
+                        : isDark
+                        ? "#dbdee1"
+                        : "#334155",
+                    }}
+                  >
+                    {mode.label}
+                  </button>
+                );
+              })}
 
-              {is3D && (
+              {viewMode === "terrain" && (
+                <label
+                  title="Exaggerate terrain height. Cabuyao is mostly flat near the lake and rises toward Mt. Makiling."
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "0 6px",
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    color: isDark ? "#dbdee1" : "#334155",
+                  }}
+                >
+                  Height ×{terrainExaggeration.toFixed(1)}
+                  <input
+                    type="range"
+                    min={1}
+                    max={4}
+                    step={0.5}
+                    value={terrainExaggeration}
+                    onChange={(e) => setTerrainExaggeration(Number(e.target.value))}
+                    style={{ width: 80, accentColor: isDark ? "#5865f2" : "#3b82f6" }}
+                  />
+                </label>
+              )}
+
+              {viewMode === "extruded" && (
                 <select
                   value={heightMetric}
                   onChange={(e) => setHeightMetric(e.target.value)}
