@@ -6,14 +6,13 @@ Dataset preparation shared by the app's importer and the Colab notebook.
 2. Values: barangay names fixed to the 18 official names, PSIC categories
    mapped to the app's short categories, permit status to RENEW / NEW.
 3. Quarters: when a file has one row per business per YEAR, each row is
-   turned into quarterly rows (see synthesize_quarters).
+   given one quarter, as in the thesis model study (see assign_quarters).
 
 Only pandas and the standard library are used, so this file can be copied
 into Google Colab unchanged.
 """
 
 import re
-import zlib
 
 import pandas as pd
 
@@ -155,104 +154,48 @@ def normalize_values(df):
 # ---------------------------------------------------------------------------
 # 3. Quarters from yearly records
 # ---------------------------------------------------------------------------
-# Under the Local Government Code (RA 7160, Sec. 165) business tax is paid
-# either in full by January 20 or in four equal quarterly installments
-# (due by Jan 20, Apr 20, Jul 20 and Oct 20). Each business-year is turned
-# into quarterly rows following that schedule:
-#
-#   * A business pays either ANNUALLY (whole year in its first quarter) or in
-#     QUARTERLY installments. ANNUAL_PAYER_SHARE sets how many pay annually.
-#   * RENEW businesses start in Q1. NEW businesses register in a random
-#     quarter (NEW_START_WEIGHTS); their tax is due from that quarter on.
-#   * Payments go to the earliest installments first, so a business that
-#     paid only part of its tax has its unpaid amount in the later quarters.
-#   * Yearly totals of tax due and tax paid are kept exactly.
-#
-# The choice for each business is random but fixed (seeded by business id and
-# year), so the same file always gives the same quarters. ANNUAL_PAYER_SHARE
-# and NEW_START_WEIGHTS are assumptions: if the City Treasurer's quarterly
-# collection reports are available, adjust them until the quarterly totals
-# match those reports.
-ANNUAL_PAYER_SHARE = 0.60
-NEW_START_WEIGHTS = [0.25, 0.25, 0.25, 0.25]
+# The same rule as the thesis model study (TaxPredict_Model_Study.ipynb, Run I:
+# "Deterministic RA 7160 Seasonal Quarter Disaggregation"). Each yearly record
+# is given ONE quarter, so the row count and every yearly total stay as in the
+# file. Records are sorted by year, barangay, size, status and assessment
+# (largest first); within each year x barangay x size x status group they
+# take quarters in turn from a 20-step cycle:
+#   RENEW: 45% Q1 (January renewal peak), 20% Q2, 20% Q3, 15% Q4
+#   NEW:   20% Q1, 30% Q2, 30% Q3, 20% Q4
+# There is no randomness: the same file always gives the same quarters, and
+# the groups match the ones the paper's model was trained and tested on.
+RENEW_CYCLE = ["Q1", "Q2", "Q3", "Q4", "Q1", "Q2", "Q3", "Q1", "Q4", "Q1",
+               "Q2", "Q3", "Q1", "Q4", "Q1", "Q2", "Q3", "Q1", "Q1", "Q1"]
+NEW_CYCLE = ["Q2", "Q3", "Q1", "Q4", "Q2", "Q3", "Q1", "Q4", "Q2", "Q3",
+             "Q2", "Q3", "Q1", "Q4", "Q2", "Q3", "Q1", "Q4", "Q2", "Q3"]
+GROUP_KEYS = ["year", "barangay", "business_size", "compliance_status"]
 
 
-def _rng_unit(*parts):
-    """A fixed pseudo-random number in [0, 1) for the given values."""
-    return (zlib.crc32("|".join(str(p) for p in parts).encode()) & 0xFFFFFFFF) / 2 ** 32
+def assign_quarters(df):
+    """Give every yearly record one quarter (rule above). Rows come back in
+    the sorted order the rule uses."""
+    d = df.copy()
+    d["_due"] = pd.to_numeric(d["official_tax_due"], errors="coerce")
+    d = d.sort_values(by=GROUP_KEYS + ["_due"], ascending=[True, True, True, True, False]).reset_index(drop=True)
+    quarters = pd.Series(index=d.index, dtype="object")
+    for _, grp in d.groupby(GROUP_KEYS, sort=False):
+        cycle = NEW_CYCLE if grp["compliance_status"].iloc[0] == "NEW" else RENEW_CYCLE
+        quarters.loc[grp.index] = [cycle[i % len(cycle)] for i in range(len(grp))]
+    d["quarter"] = quarters
+    return d.drop(columns=["_due"])
 
 
-def _split_cents(total, weights):
-    """Split `total` by `weights` in whole centavos, summing exactly to total."""
-    cents = int(round(float(total) * 100))
-    wsum = sum(weights)
-    if wsum <= 0:
-        return [0.0] * len(weights)
-    parts = [int(cents * w / wsum) for w in weights]
-    parts[max(range(len(weights)), key=lambda i: weights[i])] += cents - sum(parts)
-    return [p / 100 for p in parts]
-
-
-def quarterize_record(business_id, year, status, tax_due, tax_paid,
-                      annual_payer_share=ANNUAL_PAYER_SHARE, new_start_weights=NEW_START_WEIGHTS):
-    """Return [(quarter, due, paid), ...] for one business-year."""
-    tax_due = max(0.0, float(tax_due or 0))
-    tax_paid = max(0.0, float(tax_paid or 0))
-
-    start = 0
-    if status == "NEW":
-        u, acc = _rng_unit(business_id, year, "start"), 0.0
-        total_w = sum(new_start_weights)
-        for i, w in enumerate(new_start_weights):
-            acc += w / total_w
-            if u < acc:
-                start = i
-                break
-        else:
-            start = 3
-
-    annual = _rng_unit(business_id, year, "mode") < annual_payer_share
-    if annual:
-        due_weights = [1.0 if i == start else 0.0 for i in range(4)]
-    else:
-        due_weights = [1.0 if i >= start else 0.0 for i in range(4)]
-    due = _split_cents(tax_due, due_weights)
-
-    # Payments fill installments in order; anything paid beyond the total due
-    # (advance payment or surcharge) is counted in the first quarter.
-    paid, left = [0.0] * 4, int(round(tax_paid * 100))
-    for i in range(4):
-        take = min(left, int(round(due[i] * 100)))
-        paid[i] = take / 100
-        left -= take
-    paid[start] = round(paid[start] + left / 100, 2)
-
-    return [(QUARTERS[i], due[i], paid[i]) for i in range(4) if due_weights[i] > 0 or paid[i] > 0]
-
-
-def synthesize_quarters(df, **kwargs):
-    """Turn one-row-per-year records into one row per quarter."""
-    out = []
-    for rec in df.to_dict(orient="records"):
-        for quarter, due, paid in quarterize_record(
-                rec["business_id"], rec["year"], rec.get("compliance_status", "RENEW"),
-                rec.get("official_tax_due"), rec.get("tax_paid"), **kwargs):
-            out.append({**rec, "quarter": quarter, "official_tax_due": due, "tax_paid": paid})
-    return pd.DataFrame(out, columns=list(df.columns) + (["quarter"] if "quarter" not in df.columns else []))
-
-
-def prepare_dataset(df, **kwargs):
+def prepare_dataset(df):
     """Standardize names and values; add quarters if the file is yearly.
     Returns (dataframe, notes) where notes describe what was done."""
     notes = []
     df = normalize_values(standardize_columns(df))
     if "quarter" not in df.columns or df["quarter"].isin(["NAN", "NONE", ""]).all():
-        needed = {"business_id", "year", "official_tax_due", "tax_paid"}
+        needed = set(GROUP_KEYS) | {"official_tax_due"}
         if needed.issubset(df.columns):
-            before = len(df)
-            df = synthesize_quarters(df.drop(columns=["quarter"], errors="ignore"), **kwargs)
-            notes.append(f"The file has yearly records, so {before:,} yearly rows were split into "
-                         f"{len(df):,} quarterly rows (yearly totals unchanged).")
+            df = assign_quarters(df.drop(columns=["quarter"], errors="ignore"))
+            notes.append(f"The file has yearly records, so each of its {len(df):,} rows was given a quarter "
+                         "(RA 7160 renewal pattern, as in the model study). Yearly totals are unchanged.")
     return df, notes
 
 
