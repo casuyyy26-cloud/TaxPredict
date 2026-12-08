@@ -349,9 +349,9 @@ export default function DataIngestionPage({ onVisualize }) {
   };
 
   const secondaryBtnStyle = {
-    background: isDark ? "#383a40" : "#ffffff",
-    border: isDark ? "1px solid #4e5058" : "1px solid #cbd5e1",
-    color: isDark ? "#f2f3f5" : "#0f172a",
+    background: "var(--tp-surface)",
+    border: "1px solid var(--tp-border-strong)",
+    color: "var(--tp-text)",
     fontWeight: 600,
     padding: "8px 16px",
     borderRadius: 8,
@@ -362,13 +362,13 @@ export default function DataIngestionPage({ onVisualize }) {
     <div className="card di-panel">
       <div
         className="di-title"
-        style={{ color: isDark ? "#f2f3f5" : "#0f172a" }}
+        style={{ color: "var(--tp-text)" }}
       >
         Data Ingestion &amp; Preprocessing Panel
       </div>
       <div
         className="di-sub"
-        style={{ color: isDark ? "#b5bac1" : "#64748b" }}
+        style={{ color: "var(--tp-muted)" }}
       >
         Upload municipal tax records, sanitize entries, and prepare data for ML
         model training.
@@ -409,9 +409,7 @@ export default function DataIngestionPage({ onVisualize }) {
                   : "#f8fafc",
                 color: isActive
                   ? "#ffffff"
-                  : isDark
-                  ? "#c9cdfb"
-                  : "#2563eb",
+                  : "var(--tp-accent-text)",
                 border: isActive
                   ? `1px solid ${accent}`
                   : isDark
@@ -442,8 +440,8 @@ export default function DataIngestionPage({ onVisualize }) {
 
       <div
         style={{
-          background: isDark ? "#2b2d31" : "#f8fafc",
-          border: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
+          background: "var(--tp-surface-2)",
+          border: "1px solid var(--tp-border)",
           borderRadius: 12,
           padding: "20px 24px",
           marginBottom: 22,
@@ -453,7 +451,7 @@ export default function DataIngestionPage({ onVisualize }) {
           style={{
             fontSize: 15,
             fontWeight: 700,
-            color: isDark ? "#f2f3f5" : "#0f172a",
+            color: "var(--tp-text)",
             marginBottom: 16,
           }}
         >
@@ -511,7 +509,7 @@ export default function DataIngestionPage({ onVisualize }) {
 
         <div
           style={{
-            borderTop: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
+            borderTop: "1px solid var(--tp-border)",
             marginTop: 18,
             paddingTop: 14,
             display: "flex",
@@ -525,7 +523,7 @@ export default function DataIngestionPage({ onVisualize }) {
               className="di-note"
               style={{
                 marginRight: "auto",
-                color: isDark ? "#b5bac1" : "#64748b",
+                color: "var(--tp-muted)",
               }}
             >
               {num(matches)} rows match size &amp; category
@@ -621,7 +619,7 @@ export default function DataIngestionPage({ onVisualize }) {
                 : drag
                 ? "2px dashed #2563eb"
                 : "2px dashed #cbd5e1",
-              color: isDark ? "#f2f3f5" : "#0f172a",
+              color: "var(--tp-text)",
             }}
           >
             {file ? (
@@ -633,13 +631,13 @@ export default function DataIngestionPage({ onVisualize }) {
                 <div className="grow">
                   <div
                     className="di-fn"
-                    style={{ color: isDark ? "#f2f3f5" : "#0f172a" }}
+                    style={{ color: "var(--tp-text)" }}
                   >
                     {file.name}
                   </div>
                   <div
                     className="di-fm"
-                    style={{ color: isDark ? "#b5bac1" : "#64748b" }}
+                    style={{ color: "var(--tp-muted)" }}
                   >
                     {(file.size / 1024).toFixed(0)} KB
                     {busy === "preview"
@@ -676,7 +674,7 @@ export default function DataIngestionPage({ onVisualize }) {
                 />
                 <div
                   className="di-drop-t"
-                  style={{ color: isDark ? "#f2f3f5" : "#0f172a" }}
+                  style={{ color: "var(--tp-text)" }}
                 >
                   {drag
                     ? "Drop your file to upload"
@@ -684,7 +682,7 @@ export default function DataIngestionPage({ onVisualize }) {
                 </div>
                 <div
                   className="di-note"
-                  style={{ color: isDark ? "#b5bac1" : "#64748b" }}
+                  style={{ color: "var(--tp-muted)" }}
                 >
                   Drag and drop historical business permit and gross sales tax
                   collections.
@@ -696,7 +694,7 @@ export default function DataIngestionPage({ onVisualize }) {
           <div className="di-row">
             <span
               className="di-note"
-              style={{ color: isDark ? "#b5bac1" : "#64748b" }}
+              style={{ color: "var(--tp-muted)" }}
             >
               Only rows matching your filters are processed and saved.
             </span>
@@ -765,10 +763,8 @@ export default function DataIngestionPage({ onVisualize }) {
                   key={t}
                   className="metric"
                   style={{
-                    background: isDark ? "#2b2d31" : "#f8fafc",
-                    border: isDark
-                      ? "1px solid #3f4147"
-                      : "1px solid #e2e8f0",
+                    background: "var(--tp-surface-2)",
+                    border: "1px solid var(--tp-border)",
                     borderRadius: 10,
                   }}
                 >
@@ -776,7 +772,7 @@ export default function DataIngestionPage({ onVisualize }) {
                     className="lbl"
                     style={{
                       fontWeight: 600,
-                      color: isDark ? "#b5bac1" : "#64748b",
+                      color: "var(--tp-muted)",
                     }}
                   >
                     {t}
@@ -827,10 +823,8 @@ export default function DataIngestionPage({ onVisualize }) {
                   padding: 0,
                   overflow: "hidden",
                   borderRadius: 10,
-                  background: isDark ? "#383a40" : "#ffffff",
-                  border: isDark
-                    ? "1px solid #3f4147"
-                    : "1px solid #e2e8f0",
+                  background: "var(--tp-surface)",
+                  border: "1px solid var(--tp-border)",
                 }}
               >
                 <button
@@ -842,16 +836,14 @@ export default function DataIngestionPage({ onVisualize }) {
                     background: isDark ? "#2b2d31" : "#ffffff",
                     border: "none",
                     borderBottom: openStatBoxes.matrix
-                      ? isDark
-                        ? "1px solid #3f4147"
-                        : "1px solid #e2e8f0"
+                      ? "1px solid var(--tp-border)"
                       : "none",
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
                     fontSize: 15,
                     fontWeight: 700,
-                    color: isDark ? "#f2f3f5" : "#0f172a",
+                    color: "var(--tp-text)",
                     cursor: "pointer",
                   }}
                 >
@@ -955,7 +947,7 @@ function FilterAccordion({
   return (
     <div
       style={{
-        borderBottom: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
+        borderBottom: "1px solid var(--tp-border)",
         paddingBottom: 10,
       }}
     >
@@ -978,7 +970,7 @@ function FilterAccordion({
             style={{
               fontSize: 14,
               fontWeight: 700,
-              color: isDark ? "#f2f3f5" : "#0f172a",
+              color: "var(--tp-text)",
             }}
           >
             {title}
@@ -1023,7 +1015,7 @@ function FilterAccordion({
                 alignItems: "center",
                 gap: 6,
                 fontSize: 12,
-                color: isDark ? "#dbdee1" : "#475569",
+                color: "var(--tp-text-2)",
                 cursor: "pointer",
                 fontWeight: 500,
               }}
@@ -1035,7 +1027,7 @@ function FilterAccordion({
                 style={{
                   width: 15,
                   height: 15,
-                  accentColor: isDark ? "#5865f2" : "#1d4ed8",
+                  accentColor: "var(--tp-accent)",
                   cursor: "pointer",
                 }}
               />
@@ -1065,8 +1057,8 @@ function CollapsibleStatBox({
         padding: 0,
         overflow: "hidden",
         borderRadius: 10,
-        background: isDark ? "#383a40" : "#ffffff",
-        border: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
+        background: "var(--tp-surface)",
+        border: "1px solid var(--tp-border)",
       }}
     >
       <button
@@ -1078,16 +1070,14 @@ function CollapsibleStatBox({
           background: isDark ? "#2b2d31" : "#ffffff",
           border: "none",
           borderBottom: isOpen
-            ? isDark
-              ? "1px solid #3f4147"
-              : "1px solid #e2e8f0"
+            ? "1px solid var(--tp-border)"
             : "none",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
           fontSize: 15,
           fontWeight: 700,
-          color: isDark ? "#f2f3f5" : "#0f172a",
+          color: "var(--tp-text)",
           cursor: "pointer",
         }}
       >
@@ -1113,7 +1103,7 @@ function CollapsibleStatBox({
           {entries.length === 0 && (
             <div
               className="di-note"
-              style={{ color: isDark ? "#b5bac1" : "#64748b" }}
+              style={{ color: "var(--tp-muted)" }}
             >
               No data
             </div>
@@ -1129,7 +1119,7 @@ function CollapsibleStatBox({
                 style={{
                   fontSize: 12,
                   fontWeight: 500,
-                  color: isDark ? "#dbdee1" : "#475569",
+                  color: "var(--tp-text-2)",
                 }}
               >
                 {label(k)}
@@ -1137,7 +1127,7 @@ function CollapsibleStatBox({
               <b
                 style={{
                   fontSize: 12.5,
-                  color: isDark ? "#f2f3f5" : "#0f172a",
+                  color: "var(--tp-text)",
                 }}
               >
                 {num(v)}

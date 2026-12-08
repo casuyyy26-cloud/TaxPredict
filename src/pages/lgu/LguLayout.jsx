@@ -143,7 +143,7 @@ export default function LguLayout() {
           >
             <div
               style={{
-                background: isDark ? '#5865f2' : '#2563eb',
+                background: "var(--tp-accent)",
                 borderRadius: 8,
                 padding: 7,
               }}
@@ -176,7 +176,7 @@ export default function LguLayout() {
               <div
                 style={{
                   fontSize: 10,
-                  color: isDark ? '#949ba4' : '#94a3b8',
+                  color: "var(--tp-faint)",
                   fontWeight: 500,
                   textTransform: 'uppercase',
                   letterSpacing: '0.05em',
@@ -207,7 +207,7 @@ export default function LguLayout() {
           <div
             style={{
               fontSize: 11,
-              color: isDark ? '#949ba4' : '#94a3b8',
+              color: "var(--tp-faint)",
               marginBottom: 4,
               textTransform: 'uppercase',
               letterSpacing: '0.04em',
@@ -231,7 +231,7 @@ export default function LguLayout() {
                 fontSize: 12,
                 marginBottom: 8,
                 background: tab === ACCOUNT_TAB.id
-                  ? isDark ? 'rgba(88, 101, 242, 0.2)' : '#eff6ff'
+                  ? "var(--tp-accent-soft)"
                   : isDark ? '#383a40' : undefined,
                 color: isDark ? '#f2f3f5' : undefined,
                 borderColor: tab === ACCOUNT_TAB.id
@@ -296,9 +296,9 @@ export default function LguLayout() {
                   gap: 6,
                   padding: '4px 10px',
                   borderRadius: 999,
-                  background: isDark ? 'rgba(88, 101, 242, 0.2)' : '#eff6ff',
-                  border: isDark ? '1px solid #5865f2' : '1px solid #bfdbfe',
-                  color: isDark ? '#c9cdfb' : '#1d4ed8',
+                  background: "var(--tp-accent-soft)",
+                  border: "1px solid var(--tp-accent-border)",
+                  color: "var(--tp-accent-text)",
                   fontSize: 11.5,
                   fontWeight: 600,
                 }}

@@ -71,9 +71,9 @@ export default function ChangePasswordPage() {
     <div
       style={{
         maxWidth: 460,
-        background: isDark ? "#383a40" : "#fff",
+        background: "var(--tp-surface)",
         borderRadius: 12,
-        border: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
+        border: "1px solid var(--tp-border)",
         padding: 24,
       }}
     >
@@ -133,16 +133,16 @@ export default function ChangePasswordPage() {
             borderRadius: 8,
             fontSize: 12.5,
             background: message.ok
-              ? isDark ? "#273832" : "#f0fdf4"
-              : isDark ? "#3e292d" : "#fef2f2",
+              ? "var(--tp-success-soft)"
+              : "var(--tp-danger-soft)",
             border: `1px solid ${
               message.ok
                 ? isDark ? "#4ade80" : "#bbf7d0"
                 : isDark ? "#f87171" : "#fecaca"
             }`,
             color: message.ok
-              ? isDark ? "#86efac" : "#15803d"
-              : isDark ? "#fca5a5" : "#dc2626",
+              ? "var(--tp-success-text)"
+              : "var(--tp-danger-text)",
           }}
         >
           {message.text}

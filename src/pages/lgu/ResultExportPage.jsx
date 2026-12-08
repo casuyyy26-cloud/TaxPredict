@@ -286,19 +286,19 @@ export default function ResultExportPage() {
   const descColor = isDark ? '#dbdee1' : '#475569';
   const cell = {
     padding: '14px 8px',
-    borderBottom: isDark ? '1px solid #3f4147' : '1px solid #f1f5f9',
+    borderBottom: "1px solid var(--tp-border-subtle)",
   };
   const head = {
     padding: '10px 8px',
-    borderBottom: isDark ? '1px solid #3f4147' : '1px solid #e2e8f0',
+    borderBottom: "1px solid var(--tp-border)",
   };
 
   return (
     <div
       style={{
-        background: isDark ? '#383a40' : '#fff',
+        background: "var(--tp-surface)",
         borderRadius: 12,
-        border: isDark ? '1px solid #3f4147' : '1px solid #e2e8f0',
+        border: "1px solid var(--tp-border)",
         padding: 24,
       }}
     >
@@ -318,13 +318,13 @@ export default function ResultExportPage() {
           alignItems: 'flex-end',
           marginTop: 20,
           padding: 16,
-          background: isDark ? '#2b2d31' : '#f8fafc',
-          border: isDark ? '1px solid #3f4147' : '1px solid #e2e8f0',
+          background: "var(--tp-surface-2)",
+          border: "1px solid var(--tp-border)",
           borderRadius: 10,
         }}
       >
         <div style={{ width: 180 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: isDark ? '#dbdee1' : '#374151', marginBottom: 5 }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--tp-text-2)", marginBottom: 5 }}>
             Year
           </div>
           <select value={year} onChange={(e) => setYear(e.target.value)} disabled={loading}>
@@ -333,7 +333,7 @@ export default function ResultExportPage() {
           </select>
         </div>
         <div style={{ width: 180 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: isDark ? '#dbdee1' : '#374151', marginBottom: 5 }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--tp-text-2)", marginBottom: 5 }}>
             Quarter
           </div>
           <select value={quarter} onChange={(e) => setQuarter(e.target.value)} disabled={loading}>
@@ -355,9 +355,9 @@ export default function ResultExportPage() {
           style={{
             marginTop: 12,
             padding: '10px 14px',
-            background: isDark ? '#3e3127' : '#fff7ed',
+            background: "var(--tp-warning-soft)",
             border: isDark ? '1px solid #fb923c' : 'none',
-            color: isDark ? '#fdba74' : '#c2410c',
+            color: "var(--tp-warning-text)",
             fontSize: 13,
             borderRadius: 8,
           }}
@@ -399,8 +399,8 @@ export default function ResultExportPage() {
                       fontWeight: 600,
                       padding: '3px 10px',
                       borderRadius: 999,
-                      background: isDark ? 'rgba(88, 101, 242, 0.22)' : '#dbeafe',
-                      color: isDark ? '#c9cdfb' : '#2563eb',
+                      background: "var(--tp-accent-soft)",
+                      color: "var(--tp-accent-text)",
                     }}
                   >
                     {doc.format}
@@ -417,9 +417,7 @@ export default function ResultExportPage() {
                       alignItems: 'center',
                       gap: 6,
                       background: ready
-                        ? isDark
-                          ? '#5865f2'
-                          : '#2563eb'
+                        ? "var(--tp-accent)"
                         : isDark
                         ? '#4752c4'
                         : '#93c5fd',

@@ -1,6 +1,8 @@
 import "./dark-mode.css";
+import "./styles/ui.css";
 import { AppProvider, useApp } from "./context/AppContext";
 import { ThemeProvider } from "./context/ThemeContext";
+import { FeedbackProvider } from "./components/ui/Feedback";
 import LoginPage from "./pages/LoginPage";
 import LguLayout from "./pages/lgu/LguLayout";
 import Create_Signup_Visitor from "./pages/Visitor/Create_Signup_Visitor";
@@ -33,9 +35,11 @@ function Router() {
 export default function App() {
   return (
     <ThemeProvider>
-      <AppProvider>
-        <Router />
-      </AppProvider>
+      <FeedbackProvider>
+        <AppProvider>
+          <Router />
+        </AppProvider>
+      </FeedbackProvider>
     </ThemeProvider>
   );
 }

@@ -55,8 +55,8 @@ export default function AboutUsPage() {
   const { isDark } = useTheme();
 
   const cardStyle = {
-    background: isDark ? '#383a40' : '#fff',
-    border: isDark ? '1px solid #3f4147' : '1px solid #e2e8f0',
+    background: "var(--tp-surface)",
+    border: "1px solid var(--tp-border)",
     borderRadius: 12,
     padding: 24,
   };
@@ -79,7 +79,7 @@ export default function AboutUsPage() {
           border: isDark ? '1px solid #3f4147' : '1.5px solid #60a5fa',
           borderRadius: 14,
           padding: 28,
-          color: isDark ? '#fff' : '#0f172a',
+          color: "var(--tp-text)",
           marginBottom: 24,
         }}
       >
@@ -111,7 +111,7 @@ export default function AboutUsPage() {
             fontSize: 24,
             fontWeight: 800,
             marginBottom: 10,
-            color: isDark ? '#fff' : '#0f172a',
+            color: "var(--tp-text)",
           }}
         >
           Predictive Revenue Analytics &amp; Spatial Insights
@@ -207,7 +207,7 @@ export default function AboutUsPage() {
             <div style={{ color: bodyColor }}>Zen D. Velasquez</div>
             <div style={{ color: bodyColor }}>John Casey S. Sumaoang</div>
             <div style={{ color: bodyColor }}>Reynald L. Landicho</div>
-            <div style={{ color: isDark ? '#949ba4' : '#94a3b8', marginTop: 4 }}>
+            <div style={{ color: "var(--tp-faint)", marginTop: 4 }}>
               Adviser: Prof. Jonalyn G. Ebron
             </div>
           </ContactBlock>
@@ -233,7 +233,7 @@ function ContactBlock({ icon: Icon, title, isDark, children }) {
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 10 }}>
         <Icon size={15} color={isDark ? '#949cf7' : '#2563eb'} />
-        <span style={{ fontSize: 13, fontWeight: 700, color: isDark ? '#f2f3f5' : '#0f172a' }}>
+        <span style={{ fontSize: 13, fontWeight: 700, color: "var(--tp-text)" }}>
           {title}
         </span>
       </div>

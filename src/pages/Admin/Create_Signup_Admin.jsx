@@ -171,9 +171,9 @@ export default function Create_Signup_Admin({ embedded = false }) {
   };
 
   const cardStyle = {
-    background: isDark ? "#383a40" : "#fff",
+    background: "var(--tp-surface)",
     borderRadius: 12,
-    border: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
+    border: "1px solid var(--tp-border)",
     padding: 24,
   };
 
@@ -187,7 +187,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
   if (embedded && !isHeadOfOffice) {
     return (
       <div style={cardStyle}>
-        <div style={{ fontSize: 15, fontWeight: 700, color: isDark ? "#fca5a5" : "#dc2626" }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: "var(--tp-danger-text)" }}>
           Restricted Access
         </div>
         <p style={{ fontSize: 13, color: mutedColor, marginTop: 6 }}>
@@ -260,7 +260,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
                   alignItems: "center",
                   gap: 8,
                   fontSize: 12.5,
-                  color: isDark ? "#dbdee1" : "#334155",
+                  color: "var(--tp-text-2)",
                   cursor: "pointer",
                 }}
               >
@@ -268,7 +268,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
                   type="checkbox"
                   checked={form.pages.includes(page.id)}
                   onChange={() => togglePage(page.id)}
-                  style={{ accentColor: isDark ? "#5865f2" : "#2563eb" }}
+                  style={{ accentColor: "var(--tp-accent)" }}
                 />
                 {page.label}
               </label>
@@ -300,9 +300,9 @@ export default function Create_Signup_Admin({ embedded = false }) {
               marginTop: 10,
               padding: 9,
               borderRadius: 8,
-              border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
+              border: "1px solid var(--tp-border-input)",
               background: isDark ? "#2b2d31" : "#fff",
-              color: isDark ? "#dbdee1" : "#334155",
+              color: "var(--tp-text-2)",
               fontSize: 12.5,
               cursor: "pointer",
             }}
@@ -402,19 +402,13 @@ export default function Create_Signup_Admin({ embedded = false }) {
                           padding: "2px 8px",
                           borderRadius: 999,
                           background: isHead
-                            ? isDark
-                              ? "rgba(88, 101, 242, 0.22)"
-                              : "#dbeafe"
+                            ? "var(--tp-accent-soft)"
                             : isDark
                             ? "#383a40"
                             : "#e2e8f0",
                           color: isHead
-                            ? isDark
-                              ? "#c9cdfb"
-                              : "#1d4ed8"
-                            : isDark
-                            ? "#dbdee1"
-                            : "#334155",
+                            ? "var(--tp-accent-text)"
+                            : "var(--tp-text-2)",
                           border: isDark && !isHead ? "1px solid #3f4147" : "none",
                         }}
                       >
@@ -432,9 +426,9 @@ export default function Create_Signup_Admin({ embedded = false }) {
                             fontSize: 10.5,
                             padding: "2px 7px",
                             borderRadius: 6,
-                            background: isDark ? "#1e1f22" : "#fff",
-                            border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
-                            color: isDark ? "#dbdee1" : "#475569",
+                            background: "var(--tp-input)",
+                            border: "1px solid var(--tp-border-input)",
+                            color: "var(--tp-text-2)",
                           }}
                         >
                           {pid}
@@ -450,11 +444,11 @@ export default function Create_Signup_Admin({ embedded = false }) {
                         onClick={() => openReset(u)}
                         title="Reset password"
                         style={{
-                          border: isDark ? "1px solid #4e5058" : "1px solid #cbd5e1",
+                          border: "1px solid var(--tp-border-strong)",
                           background: resetFor === u.id
-                            ? isDark ? "rgba(88, 101, 242, 0.2)" : "#eff6ff"
+                            ? "var(--tp-accent-soft)"
                             : isDark ? "#383a40" : "#fff",
-                          color: isDark ? "#dbdee1" : "#334155",
+                          color: "var(--tp-text-2)",
                           borderRadius: 7,
                           padding: "6px 9px",
                           cursor: "pointer",
@@ -471,9 +465,9 @@ export default function Create_Signup_Admin({ embedded = false }) {
                         onClick={() => handleDeleteUser(u)}
                         title="Remove personnel account"
                         style={{
-                          border: isDark ? "1px solid #f87171" : "1px solid #fecaca",
-                          background: isDark ? "#3e292d" : "#fef2f2",
-                          color: isDark ? "#fca5a5" : "#dc2626",
+                          border: "1px solid var(--tp-danger-border)",
+                          background: "var(--tp-danger-soft)",
+                          color: "var(--tp-danger-text)",
                           borderRadius: 7,
                           padding: "6px 9px",
                           cursor: "pointer",

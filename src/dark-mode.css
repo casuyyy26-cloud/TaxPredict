@@ -3,21 +3,8 @@
    Sidebar: #2b2d31 | Main Canvas: #313338 | Cards: #383a40 | Inputs: #1e1f22
 ========================================================================== */
 
-/* Hoverable KPI Summary Cards (Light Mode & Base Transition) */
-.metric,
-.kpi-card,
-.summary-card {
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease !important;
-  cursor: pointer;
-}
-
-.metric:hover,
-.kpi-card:hover,
-.summary-card:hover {
-  transform: translateY(-3px);
-  border-color: #60a5fa !important;
-  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.12) !important;
-}
+/* Only clickable cards (.tp-stat-card) lift on hover; plain .metric info
+   cards stay still so they don't look clickable. */
 
 html[data-theme="dark"],
 html[data-theme="dark"] body,
@@ -74,15 +61,6 @@ html[data-theme="dark"] .modal-card {
   border-color: #3f4147 !important;
   color: #f2f3f5 !important;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22) !important;
-}
-
-/* Hoverable KPI Summary Cards (Dark Mode) */
-html[data-theme="dark"] .metric:hover,
-html[data-theme="dark"] .kpi-card:hover,
-html[data-theme="dark"] .summary-card:hover {
-  transform: translateY(-3px);
-  border-color: #5865f2 !important;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35) !important;
 }
 
 /* Automatic Dark Theme for Inline Light Containers */
@@ -171,7 +149,8 @@ html[data-theme="dark"] tbody td {
   border-bottom-color: #3f4147 !important;
 }
 
-html[data-theme="dark"] tbody tr:hover {
+html[data-theme="dark"] tbody tr:hover,
+html[data-theme="dark"] tbody tr:hover td {
   background-color: #3f4248 !important;
 }
 
@@ -234,7 +213,7 @@ html[data-theme="dark"] .file-drop:hover,
 html[data-theme="dark"] .di-drop:hover,
 html[data-theme="dark"] .di-drop.drag {
   background-color: #35373c !important;
-  border-color: #60a5fa !important;
+  border-color: var(--tp-accent) !important;
 }
 
 html[data-theme="dark"] .di-title,

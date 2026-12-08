@@ -1,0 +1,109 @@
+/* ==========================================================================
+   TAXPREDICT DESIGN TOKENS
+   One place for every UI color. Pages use var(--tp-...) instead of hex codes,
+   so light and dark mode stay consistent and change in one place.
+   Dark values follow the existing charcoal (Discord-style) theme.
+   Note: map (MapLibre) and chart (Recharts) drawing colors can't read CSS
+   variables, so those few stay as hex codes in their components.
+========================================================================== */
+
+:root {
+  /* Surfaces */
+  --tp-bg: #f0f4f8;              /* page canvas */
+  --tp-surface: #ffffff;         /* cards, panels */
+  --tp-surface-2: #f8fafc;       /* inset areas, table headers */
+  --tp-control: #f8fafc;         /* secondary buttons, chips */
+  --tp-input: #ffffff;           /* inputs, selects */
+  --tp-overlay: rgba(15, 23, 42, 0.45);
+
+  /* Borders */
+  --tp-border: #e2e8f0;
+  --tp-border-subtle: #f1f5f9;
+  --tp-border-input: #cbd5e1;
+  --tp-border-strong: #cbd5e1;
+
+  /* Text */
+  --tp-text: #0f172a;            /* headings, key values */
+  --tp-text-2: #334155;          /* body text */
+  --tp-muted: #64748b;           /* labels, captions */
+  --tp-faint: #94a3b8;           /* hints, placeholders */
+
+  /* Accent (one blue for the whole app) */
+  --tp-accent: #2563eb;
+  --tp-accent-hover: #1d4ed8;
+  --tp-accent-text: #1d4ed8;
+  --tp-accent-soft: #eff6ff;
+  --tp-accent-border: #bfdbfe;
+  --tp-on-accent: #ffffff;
+  --tp-focus-ring: rgba(37, 99, 235, 0.35);
+
+  /* Status */
+  --tp-success: #16a34a;
+  --tp-success-text: #15803d;
+  --tp-success-soft: #f0fdf4;
+  --tp-success-border: #bbf7d0;
+  --tp-warning: #d97706;
+  --tp-warning-text: #c2410c;
+  --tp-warning-soft: #fff7ed;
+  --tp-warning-border: #fed7aa;
+  --tp-danger: #dc2626;
+  --tp-danger-text: #dc2626;
+  --tp-danger-soft: #fef2f2;
+  --tp-danger-border: #fecaca;
+
+  /* Elevation */
+  --tp-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --tp-shadow-md: 0 8px 20px rgba(37, 99, 235, 0.12);
+  --tp-shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.25);
+
+  /* Skeleton shimmer */
+  --tp-skeleton: #e2e8f0;
+  --tp-skeleton-shine: #f1f5f9;
+}
+
+html[data-theme="dark"] {
+  --tp-bg: #313338;
+  --tp-surface: #383a40;
+  --tp-surface-2: #2b2d31;
+  --tp-control: #383a40;
+  --tp-input: #1e1f22;
+  --tp-overlay: rgba(0, 0, 0, 0.6);
+
+  --tp-border: #3f4147;
+  --tp-border-subtle: #3f4147;
+  --tp-border-input: #3f4147;
+  --tp-border-strong: #4e5058;
+
+  --tp-text: #f2f3f5;
+  --tp-text-2: #dbdee1;
+  --tp-muted: #b5bac1;
+  --tp-faint: #949ba4;
+
+  --tp-accent: #5865f2;
+  --tp-accent-hover: #4752c4;
+  --tp-accent-text: #a5adf8;
+  --tp-accent-soft: rgba(88, 101, 242, 0.2);
+  --tp-accent-border: #5865f2;
+  --tp-on-accent: #ffffff;
+  --tp-focus-ring: rgba(88, 101, 242, 0.5);
+
+  --tp-success: #4ade80;
+  --tp-success-text: #86efac;
+  --tp-success-soft: #273832;
+  --tp-success-border: #4ade80;
+  --tp-warning: #fbbf24;
+  --tp-warning-text: #fdba74;
+  --tp-warning-soft: #3e3127;
+  --tp-warning-border: #fb923c;
+  --tp-danger: #f87171;
+  --tp-danger-text: #fca5a5;
+  --tp-danger-soft: #3e292d;
+  --tp-danger-border: #f87171;
+
+  --tp-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.25);
+  --tp-shadow-md: 0 8px 20px rgba(0, 0, 0, 0.35);
+  --tp-shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.55);
+
+  --tp-skeleton: #2b2d31;
+  --tp-skeleton-shine: #3f4147;
+}

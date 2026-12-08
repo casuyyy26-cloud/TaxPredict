@@ -3,6 +3,8 @@ import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useTheme } from "../../context/ThemeContext";
 import { authHeaders } from "../../context/AppContext";
+import StatCard from "../../components/ui/StatCard";
+import { formatPeso, formatPesoCompact, formatCount } from "../../utils/format";
 
 import cabuyaoGeojson from "./cabuyao-barangays.geojson.json";
 
@@ -1028,94 +1030,112 @@ export default function CabuyaoheatmapPage() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(3, 1fr)",
+            gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
             gap: 14,
           }}
         >
-          {/* 1. PASTEL SKY BLUE */}
-          <OverviewCard
-            isDark={isDark}
-            title="Barangays Tracked"
+          <StatCard
+            tone="blue"
+            label="Barangays Tracked"
             value={`${summary.trackedBarangays}/${summary.totalBarangays}`}
-            lightSurface="#eff6ff"
-            darkSurface="#283347"
-            borderColor="#60a5fa"
-            valueColor={isDark ? "#93c5fd" : "#1d4ed8"}
-            coverColor="#93c5fd"
-            subtitle="Cabuyao barangays actively monitored."
-            hoverDescription="Total number of Cabuyao barangays with active business tax records and ML predictions mapped in the GIS system."
+            hint="Cabuyao barangays with prediction data on the map"
+            detailsTitle="Barangay Tracking Status"
+            detailsSubtitle="Barangays with business tax records and ML predictions"
+            modalSize="md"
+            details={() => (
+              <BarangayTable
+                rows={[...barangays].sort((a, b) => a.name.localeCompare(b.name))}
+                columns={["status", "records"]}
+              />
+            )}
           />
-
-          {/* 2. PASTEL CORAL RED */}
-          <OverviewCard
-            isDark={isDark}
-            title="Total Tax Gap"
-            value={formatMillions(summary.totalTaxGap)}
-            lightSurface="#fef2f2"
-            darkSurface="#3e292d"
-            borderColor="#f87171"
-            valueColor={isDark ? "#fca5a5" : "#dc2626"}
-            coverColor="#fca5a5"
-            subtitle={`Full amount: ${formatMoney(summary.totalTaxGap)} based on current prediction data.`}
-            hoverDescription="Cumulative revenue shortfall across all barangays between the ML-forecasted tax target and actual tax collections."
+          <StatCard
+            tone="red"
+            label="Total Tax Gap"
+            value={formatPesoCompact(summary.totalTaxGap)}
+            valueTitle={formatPeso(summary.totalTaxGap)}
+            hint="Shortfall between ML-forecasted tax and actual collections"
+            detailsTitle="Tax Gap by Barangay"
+            detailsSubtitle="Largest gap first"
+            details={() => (
+              <BarangayTable
+                rows={barangays.filter((b) => b.status !== "noData").sort((a, b) => b.actualGap - a.actualGap)}
+                columns={["gap", "gapShare", "status"]}
+                totalGap={summary.totalTaxGap}
+              />
+            )}
           />
-
-          {/* 3. PASTEL PEACH ORANGE */}
-          <OverviewCard
-            isDark={isDark}
-            title="High Tax Gap"
+          <StatCard
+            tone="amber"
+            label="High Tax Gap"
             value={summary.highTaxGap}
-            lightSurface="#fff7ed"
-            darkSurface="#3e3127"
-            borderColor="#fb923c"
-            valueColor={isDark ? "#fdba74" : "#ea580c"}
-            coverColor="#fdba74"
-            subtitle="Number of barangays with gap exceeding ₱2,000,000."
-            hoverDescription="Count of high-risk barangays where the uncollected tax gap exceeds ₱2,000,000 and requires priority BPLO field inspection."
+            hint="Barangays with a tax gap above ₱2,000,000"
+            detailsTitle="High Tax Gap Barangays"
+            detailsSubtitle="Gap above ₱2,000,000 — priority for BPLO field inspection"
+            modalSize="md"
+            details={() => {
+              const rows = barangays.filter((b) => b.status === "high").sort((a, b) => b.actualGap - a.actualGap);
+              return rows.length === 0 ? (
+                <div style={{ color: "var(--tp-muted)", padding: "12px 0" }}>
+                  No barangay currently has a tax gap above ₱2,000,000.
+                </div>
+              ) : (
+                <BarangayTable rows={rows} columns={["gap", "performance"]} />
+              );
+            }}
           />
-
-          {/* 4. PASTEL BLUE-GREEN */}
-          <OverviewCard
-            isDark={isDark}
-            title="Average Performance"
+          <StatCard
+            tone="teal"
+            label="Average Performance"
             value={`${summary.averagePerformance}%`}
-            lightSurface="#f0fdfa"
-            darkSurface="#253737"
-            borderColor="#2dd4bf"
-            valueColor={isDark ? "#5eead4" : "#0d9488"}
-            coverColor="#5eead4"
-            subtitle="Overall collection performance average across tracked barangays."
-            hoverDescription="Average business tax compliance and collection efficiency score computed across all monitored barangays."
+            hint="Average collection performance across tracked barangays"
+            detailsTitle="Performance by Barangay"
+            detailsSubtitle="Lowest performance first"
+            modalSize="md"
+            details={() => (
+              <BarangayTable
+                rows={barangays
+                  .filter((b) => b.performance !== null && b.performance !== undefined)
+                  .sort((a, b) => a.performance - b.performance)}
+                columns={["performance", "status"]}
+              />
+            )}
           />
-
-          {/* 5. PASTEL YELLOW */}
-          <OverviewCard
-            isDark={isDark}
-            title="Forecasted Revenue"
-            value={formatMoney(summary.forecastedRevenue)}
-            lightSurface="#fefce8"
-            darkSurface="#3b3626"
-            borderColor="#facc15"
-            valueColor={isDark ? "#fde047" : "#a16207"}
-            coverColor="#fde047"
-            subtitle="Total expected tax revenue calculated across all barangays."
-            hoverDescription="Total expected business tax revenue predicted by the Gradient Boosting model across all Cabuyao barangays."
+          <StatCard
+            tone="yellow"
+            label="Forecasted Revenue"
+            value={formatPesoCompact(summary.forecastedRevenue)}
+            valueTitle={formatPeso(summary.forecastedRevenue)}
+            hint="Expected business tax revenue across all barangays"
+            detailsTitle="Forecasted vs. Actual Revenue"
+            detailsSubtitle="ML forecast compared with actual collections, by barangay"
+            details={() => (
+              <BarangayTable
+                rows={barangays.filter((b) => b.status !== "noData").sort((a, b) => b.forecastedRevenue - a.forecastedRevenue)}
+                columns={["forecast", "collected", "rate"]}
+              />
+            )}
           />
-
-          {/* 6. PASTEL MINT GREEN */}
-          <OverviewCard
-            isDark={isDark}
-            title="Actual Collected"
-            value={formatMoney(summary.actualCollected)}
-            lightSurface="#f0fdf4"
-            darkSurface="#273832"
-            borderColor="#4ade80"
-            valueColor={isDark ? "#86efac" : "#15803d"}
-            coverColor="#86efac"
-            subtitle="Total tax revenue successfully collected to date."
-            hoverDescription="Total verified business tax revenue remitted and recorded across all Cabuyao barangays."
+          <StatCard
+            tone="green"
+            label="Actual Collected"
+            value={formatPesoCompact(summary.actualCollected)}
+            valueTitle={formatPeso(summary.actualCollected)}
+            hint="Verified business tax collected to date"
+            detailsTitle="Actual Collections by Barangay"
+            detailsSubtitle="Largest collections first"
+            details={() => (
+              <BarangayTable
+                rows={barangays.filter((b) => b.status !== "noData").sort((a, b) => b.actualCollected - a.actualCollected)}
+                columns={["collected", "collectedShare", "rate"]}
+                totalCollected={summary.actualCollected}
+              />
+            )}
           />
         </div>
+      </div>
+
+      {/* SECTION 2        </div>
       </div>
 
       {/* SECTION 2: CABUYAO TAX GAP ANALYSIS & BARANGAY BREAKDOWN */}
@@ -1184,8 +1204,8 @@ export default function CabuyaoheatmapPage() {
           <div
             style={{
               padding: "12px 24px",
-              background: isDark ? "#3e3127" : "#fff7ed",
-              color: isDark ? "#fdba74" : "#c2410c",
+              background: "var(--tp-warning-soft)",
+              color: "var(--tp-warning-text)",
               fontSize: 13.5,
               fontWeight: 600,
               borderBottom: `1px solid ${panelBorder}`,
@@ -1210,7 +1230,7 @@ export default function CabuyaoheatmapPage() {
               position: "relative",
               minHeight: 700,
               isolation: "isolate",
-              background: isDark ? "#2b2d31" : "#f8fafc",
+              background: "var(--tp-surface-2)",
             }}
           >
             {/* FLOATING 3D / 2D & EXTRUSION CONTROLS */}
@@ -1229,7 +1249,7 @@ export default function CabuyaoheatmapPage() {
                 backdropFilter: "blur(6px)",
                 padding: 6,
                 borderRadius: 10,
-                border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
+                border: "1px solid var(--tp-border-input)",
                 boxShadow: "0 4px 12px rgba(0, 0, 0, 0.22)",
               }}
             >
@@ -1248,15 +1268,11 @@ export default function CabuyaoheatmapPage() {
                       border: "none",
                       cursor: "pointer",
                       background: active
-                        ? isDark
-                          ? "#5865f2"
-                          : "#3b82f6"
+                        ? "var(--tp-accent)"
                         : "transparent",
                       color: active
                         ? "#ffffff"
-                        : isDark
-                        ? "#dbdee1"
-                        : "#334155",
+                        : "var(--tp-text-2)",
                     }}
                   >
                     {mode.label}
@@ -1274,7 +1290,7 @@ export default function CabuyaoheatmapPage() {
                     padding: "0 6px",
                     fontSize: 11.5,
                     fontWeight: 600,
-                    color: isDark ? "#dbdee1" : "#334155",
+                    color: "var(--tp-text-2)",
                   }}
                 >
                   Height ×{terrainExaggeration.toFixed(1)}
@@ -1285,7 +1301,7 @@ export default function CabuyaoheatmapPage() {
                     step={0.5}
                     value={terrainExaggeration}
                     onChange={(e) => setTerrainExaggeration(Number(e.target.value))}
-                    style={{ width: 80, accentColor: isDark ? "#5865f2" : "#3b82f6" }}
+                    style={{ width: 80, accentColor: "var(--tp-accent)" }}
                   />
                 </label>
               )}
@@ -1300,9 +1316,9 @@ export default function CabuyaoheatmapPage() {
                     fontSize: 11.5,
                     fontWeight: 600,
                     borderRadius: 6,
-                    border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
-                    background: isDark ? "#1e1f22" : "#f8fafc",
-                    color: isDark ? "#f2f3f5" : "#0f172a",
+                    border: "1px solid var(--tp-border-input)",
+                    background: "var(--tp-input)",
+                    color: "var(--tp-text)",
                     cursor: "pointer",
                   }}
                 >
@@ -1319,8 +1335,8 @@ export default function CabuyaoheatmapPage() {
                   fontSize: 11.5,
                   fontWeight: 600,
                   borderRadius: 6,
-                  border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
-                  background: isDark ? "#383a40" : "#ffffff",
+                  border: "1px solid var(--tp-border-input)",
+                  background: "var(--tp-surface)",
                   color: isDark ? "#f2f3f5" : "#334155",
                   cursor: "pointer",
                 }}
@@ -1370,9 +1386,9 @@ export default function CabuyaoheatmapPage() {
                   fontSize: 12.5,
                   fontWeight: 600,
                   borderRadius: 6,
-                  border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
+                  border: "1px solid var(--tp-border-input)",
                   color: headingColor,
-                  background: isDark ? "#1e1f22" : "#ffffff",
+                  background: "var(--tp-input)",
                 }}
               >
                 <option value="ALL">Filter Status (All)</option>
@@ -1425,9 +1441,7 @@ export default function CabuyaoheatmapPage() {
                             ...tdBase,
                             fontWeight: 700,
                             color: isSelected
-                              ? isDark
-                                ? "#c9cdfb"
-                                : "#1d4ed8"
+                              ? "var(--tp-accent-text)"
                               : headingColor,
                           }}
                         >
@@ -1459,7 +1473,7 @@ export default function CabuyaoheatmapPage() {
                         <td
                           style={{
                             ...tdBase,
-                            color: isDark ? "#dbdee1" : "#1e293b",
+                            color: "var(--tp-text-2)",
                             fontWeight: 600,
                           }}
                         >
@@ -1501,102 +1515,90 @@ export default function CabuyaoheatmapPage() {
   );
 }
 
-function OverviewCard({
-  isDark,
-  title,
-  value,
-  lightSurface = "#ffffff",
-  darkSurface = "#383a40",
-  valueColor = "#0f172a",
-  borderColor = "#cbd5e1",
-  coverColor = "#93c5fd",
-  subtitle,
-  hoverDescription,
-}) {
+// Table of barangays for the KPI card popups. `columns` picks which
+// figures to show after the barangay name.
+const STATUS_BADGE = {
+  none: { cls: "badge-green", label: "No Tax Gap" },
+  gap: { cls: "badge-amber", label: "Tax Gap" },
+  high: { cls: "badge-red", label: "High Tax Gap" },
+  noData: { cls: "badge-gray", label: "No Data" },
+};
+
+function BarangayTable({ rows, columns, totalGap = 0, totalCollected = 0 }) {
+  const HEAD = {
+    status: { label: "Status", align: "center" },
+    records: { label: "Records", num: true },
+    gap: { label: "Tax Gap", num: true },
+    gapShare: { label: "Share of Gap", num: true },
+    performance: { label: "Performance", num: true },
+    forecast: { label: "Forecast", num: true },
+    collected: { label: "Collected", num: true },
+    collectedShare: { label: "Share", num: true },
+    rate: { label: "Collection Rate", num: true },
+  };
+
+  const cell = (col, b) => {
+    switch (col) {
+      case "status": {
+        const s = STATUS_BADGE[b.status] || STATUS_BADGE.noData;
+        return <span className={`badge ${s.cls}`}>{s.label}</span>;
+      }
+      case "records":
+        return formatCount(b.recordCount);
+      case "gap":
+        return formatPeso(b.actualGap);
+      case "gapShare":
+        return totalGap > 0 ? `${((b.actualGap / totalGap) * 100).toFixed(1)}%` : "—";
+      case "performance":
+        return b.performance !== null && b.performance !== undefined ? `${Math.round(b.performance)}%` : "—";
+      case "forecast":
+        return formatPeso(b.forecastedRevenue);
+      case "collected":
+        return formatPeso(b.actualCollected);
+      case "collectedShare":
+        return totalCollected > 0 ? `${((b.actualCollected / totalCollected) * 100).toFixed(1)}%` : "—";
+      case "rate":
+        return b.forecastedRevenue > 0
+          ? `${((b.actualCollected / b.forecastedRevenue) * 100).toFixed(1)}%`
+          : "—";
+      default:
+        return "";
+    }
+  };
+
   return (
-    <div
-      className="metric metric-hover-card"
-      style={{
-        background: isDark ? darkSurface : lightSurface,
-        border: `1.5px solid ${borderColor}`,
-        borderRadius: 12,
-        padding: "16px 18px",
-        minHeight: 128,
-        cursor: "help",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 8,
-        }}
-      >
-        <span
-          style={{
-            color: isDark ? "#dbdee1" : "#334155",
-            fontSize: 13,
-            fontWeight: 700,
-          }}
-        >
-          {title}
-        </span>
-        <span
-          style={{
-            color: isDark ? "#949ba4" : "#475569",
-            fontSize: 11,
-          }}
-        >
-          ▲
-        </span>
-      </div>
-
-      <div
-        style={{
-          color: valueColor,
-          fontSize: 25,
-          fontWeight: 800,
-          lineHeight: 1.2,
-        }}
-      >
-        {value}
-      </div>
-
-      <div
-        style={{
-          color: isDark ? "#b5bac1" : "#475569",
-          fontSize: 12.5,
-          fontWeight: 600,
-          marginTop: 6,
-          lineHeight: 1.4,
-        }}
-      >
-        {subtitle}
-      </div>
-
-      {/* PASTEL HOVER COVER */}
-      <div
-        className="metric-cover"
-        style={{
-          background: coverColor,
-          color: "#1e1f22",
-        }}
-      >
-        <div
-          className="metric-cover-title"
-          style={{ color: "#1e1f22", fontWeight: 800 }}
-        >
-          {title}
-        </div>
-        <div
-          className="metric-cover-text"
-          style={{ color: "#2b2d31", fontWeight: 600 }}
-        >
-          {hoverDescription || subtitle}
-        </div>
-      </div>
-    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Barangay</th>
+          {columns.map((c) => (
+            <th
+              key={c}
+              className={HEAD[c].num ? "tp-num" : undefined}
+              style={HEAD[c].align ? { textAlign: HEAD[c].align } : undefined}
+            >
+              {HEAD[c].label}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((b) => (
+          <tr key={b.key || b.name}>
+            <td style={{ fontWeight: 600 }}>{b.name}</td>
+            {columns.map((c) => (
+              <td
+                key={c}
+                className={HEAD[c].num ? "tp-num" : undefined}
+                style={HEAD[c].align ? { textAlign: HEAD[c].align } : undefined}
+              >
+                {cell(c, b)}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -1633,9 +1635,9 @@ function Legend({ isDark }) {
         gap: 6,
         flexWrap: "wrap",
         padding: "6px 10px",
-        border: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
+        border: "1px solid var(--tp-border)",
         borderRadius: 8,
-        background: isDark ? "#2b2d31" : "#f8fafc",
+        background: "var(--tp-surface-2)",
       }}
     >
       {items.map((item) => {
@@ -1656,7 +1658,7 @@ function Legend({ isDark }) {
               style={{
                 fontWeight: 700,
                 fontSize: 12,
-                color: isDark ? "#f2f3f5" : "#0f172a",
+                color: "var(--tp-text)",
               }}
             >
               {item.title}
@@ -1690,16 +1692,16 @@ const getThStyle = (isDark) => ({
   textAlign: "left",
   fontSize: 11,
   fontWeight: 800,
-  color: isDark ? "#b5bac1" : "#334155",
-  background: isDark ? "#2b2d31" : "#f8fafc",
-  borderBottom: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
+  color: "var(--tp-muted)",
+  background: "var(--tp-surface-2)",
+  borderBottom: "1px solid var(--tp-border)",
   whiteSpace: "nowrap",
 });
 
 const getTdStyle = (isDark) => ({
   padding: "10px 12px",
   fontSize: 12,
-  color: isDark ? "#dbdee1" : "#1e293b",
-  borderBottom: isDark ? "1px solid #3f4147" : "1px solid #f1f5f9",
+  color: "var(--tp-text-2)",
+  borderBottom: "1px solid var(--tp-border-subtle)",
   whiteSpace: "nowrap",
 });

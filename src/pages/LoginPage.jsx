@@ -52,7 +52,7 @@ export default function LoginPage() {
       style={{
         minHeight: '100vh',
         display: 'flex',
-        background: isDark ? '#313338' : '#f0f4f8',
+        background: "var(--tp-bg)",
       }}
     >
       {/* Left branding panel — Saturated Pastel Sky Blue gradient in Light Mode, Charcoal-Blurple gradient in Dark Mode */}
@@ -67,7 +67,7 @@ export default function LoginPage() {
           flexDirection: 'column',
           justifyContent: 'center',
           padding: '60px 56px',
-          color: isDark ? '#fff' : '#0f172a',
+          color: "var(--tp-text)",
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 48 }}>
@@ -84,7 +84,7 @@ export default function LoginPage() {
             <BarChart2 size={28} />
           </div>
           <div>
-            <div style={{ fontSize: 22, fontWeight: 700, color: isDark ? '#fff' : '#0f172a' }}>
+            <div style={{ fontSize: 22, fontWeight: 700, color: "var(--tp-text)" }}>
               TaxPredict
             </div>
             <div
@@ -104,7 +104,7 @@ export default function LoginPage() {
             fontWeight: 700,
             lineHeight: 1.25,
             marginBottom: 16,
-            color: isDark ? '#fff' : '#0f172a',
+            color: "var(--tp-text)",
           }}
         >
           Business Tax Portal
@@ -145,13 +145,13 @@ export default function LoginPage() {
             style={{
               fontSize: 24,
               fontWeight: 700,
-              color: isDark ? '#f2f3f5' : '#0f172a',
+              color: "var(--tp-text)",
               marginBottom: 6,
             }}
           >
             Sign in
           </h2>
-          <p style={{ fontSize: 14, color: isDark ? '#b5bac1' : '#64748b' }}>
+          <p style={{ fontSize: 14, color: "var(--tp-muted)" }}>
             Select your access role to continue
           </p>
         </div>
@@ -187,9 +187,7 @@ export default function LoginPage() {
                     ? isDark
                       ? '#f2f3f5'
                       : '#2563eb'
-                    : isDark
-                    ? '#b5bac1'
-                    : '#64748b',
+                    : "var(--tp-muted)",
                 fontWeight: tab === id ? 600 : 500,
                 boxShadow: tab === id ? '0 1px 4px rgba(0,0,0,.18)' : 'none',
                 display: 'flex',
@@ -289,8 +287,8 @@ export default function LoginPage() {
             <div
               style={{
                 padding: 16,
-                background: isDark ? '#2b2d31' : '#f8fafc',
-                border: isDark ? '1px solid #3f4147' : '1px solid #e2e8f0',
+                background: "var(--tp-surface-2)",
+                border: "1px solid var(--tp-border)",
                 borderRadius: 10,
                 marginBottom: 18,
               }}
@@ -299,7 +297,7 @@ export default function LoginPage() {
                 style={{
                   fontSize: 13.5,
                   fontWeight: 700,
-                  color: isDark ? '#f2f3f5' : '#0f172a',
+                  color: "var(--tp-text)",
                   marginBottom: 6,
                 }}
               >
@@ -308,7 +306,7 @@ export default function LoginPage() {
               <p
                 style={{
                   fontSize: 12.5,
-                  color: isDark ? '#dbdee1' : '#475569',
+                  color: "var(--tp-text-2)",
                   lineHeight: 1.55,
                   margin: 0,
                 }}
@@ -333,11 +331,11 @@ export default function LoginPage() {
             style={{
               marginTop: 16,
               padding: '10px 12px',
-              background: isDark ? '#3e292d' : '#fef2f2',
-              border: isDark ? '1px solid #f87171' : '1px solid #fecaca',
+              background: "var(--tp-danger-soft)",
+              border: "1px solid var(--tp-danger-border)",
               borderRadius: 8,
               fontSize: 12.5,
-              color: isDark ? '#fca5a5' : '#dc2626',
+              color: "var(--tp-danger-text)",
             }}
           >
             {error}
@@ -348,12 +346,12 @@ export default function LoginPage() {
           style={{
             marginTop: 20,
             padding: 12,
-            background: isDark ? '#2b2d31' : '#f8fafc',
+            background: "var(--tp-surface-2)",
             borderRadius: 8,
             fontSize: 12,
-            color: isDark ? '#b5bac1' : '#64748b',
+            color: "var(--tp-muted)",
             textAlign: 'center',
-            border: isDark ? '1px solid #3f4147' : '1px solid #e2e8f0',
+            border: "1px solid var(--tp-border)",
           }}
         >
           Role-based access: Head of Office · Authorized Personnel · Read-Only Viewer
@@ -362,7 +360,7 @@ export default function LoginPage() {
           style={{
             marginTop: 28,
             fontSize: 12,
-            color: isDark ? '#949ba4' : '#94a3b8',
+            color: "var(--tp-faint)",
             textAlign: 'center',
           }}
         >

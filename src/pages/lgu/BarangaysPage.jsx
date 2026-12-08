@@ -1,18 +1,72 @@
 import { useState, useEffect, useMemo } from "react";
 import { ChevronDown } from "lucide-react";
 import { useApp } from "../../context/AppContext";
-import { useTheme } from "../../context/ThemeContext";
+import StatCard from "../../components/ui/StatCard";
+import { SkeletonPage } from "../../components/ui/Skeleton";
+import {
+  formatPesoFromMillions,
+  formatPesoExactFromMillions,
+  formatCount,
+  formatPercent,
+} from "../../utils/format";
+
+// /api/districts returns money in millions of pesos (the backend divides by
+// 1,000,000). The format helpers turn that into "₱26.4M" with exact tooltips.
+
+function collectionRate(d) {
+  const actual = Number(d.actual_collected || 0);
+  const forecast = Number(d.forecasted_revenue || 0);
+  return forecast > 0 ? Math.round((actual / forecast) * 100) : 0;
+}
+
+function riskStatus(d) {
+  const pct = Math.max(0, Math.min(100, collectionRate(d)));
+  return d.compliance_status || (pct >= 90 ? "FULL" : pct >= 75 ? "PARTIAL" : "DELINQUENT");
+}
+
+const RISK_BADGE = { FULL: "badge-green", PARTIAL: "badge-amber", DELINQUENT: "badge-red" };
+
+function rateColor(pct) {
+  return pct >= 90 ? "var(--tp-success)" : pct >= 75 ? "var(--tp-warning)" : "var(--tp-danger)";
+}
+
+// Compliance scores use their own bands (85 / 75).
+function complianceColor(score) {
+  const s = Number(score || 0);
+  return s >= 85 ? "var(--tp-success)" : s >= 75 ? "var(--tp-warning)" : "var(--tp-danger)";
+}
+
+function RateBar({ pct }) {
+  const safe = Math.max(0, Math.min(100, pct));
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <div
+        style={{
+          flex: 1,
+          height: 6,
+          background: "var(--tp-border)",
+          borderRadius: 3,
+          overflow: "hidden",
+          minWidth: 60,
+        }}
+      >
+        <div style={{ height: 6, width: `${safe}%`, background: rateColor(safe), borderRadius: 3 }} />
+      </div>
+      <span style={{ fontSize: 12, color: "var(--tp-muted)", minWidth: 38 }} className="tp-num">
+        {pct}%
+      </span>
+    </div>
+  );
+}
 
 export default function DistrictsPage() {
   const { getAuthHeaders } = useApp();
-  const { isDark } = useTheme();
   const [districts, setDistricts] = useState([]);
   const [years, setYears] = useState([]);
   const [year, setYear] = useState("ALL");
   const [quarter, setQuarter] = useState("ALL");
   const [selectedBarangay, setSelectedBarangay] = useState("ALL");
   const [tableOpen, setTableOpen] = useState(false);
-  const [tableHovered, setTableHovered] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const API_URL =
@@ -27,13 +81,8 @@ export default function DistrictsPage() {
       const res = await fetch(`${API_URL}/api/businesses`, {
         headers: getAuthHeaders(),
       });
-
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-
       const uniqueYears = [
         ...new Set(
           (data.rows || [])
@@ -41,7 +90,6 @@ export default function DistrictsPage() {
             .filter((y) => Number.isFinite(y))
         ),
       ].sort((a, b) => b - a);
-
       setYears(uniqueYears);
     } catch (err) {
       console.error("Year fetch error:", err);
@@ -54,33 +102,18 @@ export default function DistrictsPage() {
   // ============================================================
   const fetchDistricts = async () => {
     setLoading(true);
-
     try {
       const params = new URLSearchParams();
-
       params.set("page", "1");
       params.set("limit", "1000");
+      if (year !== "ALL") params.set("year", year);
+      if (quarter !== "ALL") params.set("quarter", quarter);
 
-      if (year !== "ALL") {
-        params.set("year", year);
-      }
-
-      if (quarter !== "ALL") {
-        params.set("quarter", quarter);
-      }
-
-      const url = `${API_URL}/api/districts?${params.toString()}`;
-
-      const res = await fetch(url, {
+      const res = await fetch(`${API_URL}/api/districts?${params.toString()}`, {
         headers: getAuthHeaders(),
       });
-
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-
       setDistricts(data.rows || []);
       setSelectedBarangay("ALL");
     } catch (err) {
@@ -99,159 +132,202 @@ export default function DistrictsPage() {
     fetchDistricts();
   }, [year, quarter]);
 
-  // ============================================================
-  // FILTERED DISTRICTS FOR DROPDOWN TABLE
-  // ============================================================
   const visibleDistricts = useMemo(() => {
     if (selectedBarangay === "ALL") return districts;
     return districts.filter((d) => d.barangay === selectedBarangay);
   }, [districts, selectedBarangay]);
 
   // ============================================================
-  // SUMMARY METRICS
+  // SUMMARY METRICS (money values are in millions)
   // ============================================================
-  const total = districts.reduce(
-    (sum, d) => sum + Number(d.actual_collected || 0),
-    0
-  );
-
-  const totalBiz = districts.reduce(
-    (sum, d) => sum + Number(d.businesses || 0),
-    0
-  );
-
+  const totalMillions = districts.reduce((sum, d) => sum + Number(d.actual_collected || 0), 0);
+  const totalTargetMillions = districts.reduce((sum, d) => sum + Number(d.forecasted_revenue || 0), 0);
+  const totalBiz = districts.reduce((sum, d) => sum + Number(d.businesses || 0), 0);
   const avgComp = districts.length
-    ? (
-        districts.reduce(
-          (sum, d) => sum + Number(d.performance_score || 0),
-          0
-        ) / districts.length
-      ).toFixed(1)
-    : "0.0";
+    ? districts.reduce((sum, d) => sum + Number(d.performance_score || 0), 0) / districts.length
+    : 0;
 
-  // ============================================================
-  // CURRENT PERIOD LABEL
-  // ============================================================
   let periodLabel = "Overall";
+  if (year !== "ALL" && quarter !== "ALL") periodLabel = `${year} ${quarter}`;
+  else if (year !== "ALL") periodLabel = `${year} — All Quarters`;
+  else if (quarter !== "ALL") periodLabel = `${quarter} — All Years`;
 
-  if (year !== "ALL" && quarter !== "ALL") {
-    periodLabel = `${year} ${quarter}`;
-  } else if (year !== "ALL" && quarter === "ALL") {
-    periodLabel = `${year} — All Quarters`;
-  } else if (year === "ALL" && quarter !== "ALL") {
-    periodLabel = `${quarter} — All Years`;
-  }
+  // ============================================================
+  // DETAIL POPUPS FOR THE SUMMARY CARDS
+  // ============================================================
+  const taxDetails = () => {
+    const rows = [...districts].sort((a, b) => Number(b.actual_collected || 0) - Number(a.actual_collected || 0));
+    return (
+      <>
+        <div className="tp-kv">
+          <div>
+            <div className="k">Collected</div>
+            <div className="v" title={formatPesoExactFromMillions(totalMillions)}>
+              {formatPesoFromMillions(totalMillions, 2)}
+            </div>
+          </div>
+          <div>
+            <div className="k">ML Target</div>
+            <div className="v" title={formatPesoExactFromMillions(totalTargetMillions)}>
+              {formatPesoFromMillions(totalTargetMillions, 2)}
+            </div>
+          </div>
+          <div>
+            <div className="k">Overall Collection Rate</div>
+            <div className="v">
+              {totalTargetMillions > 0 ? Math.round((totalMillions / totalTargetMillions) * 100) : 0}%
+            </div>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Barangay</th>
+              <th className="tp-num">Collected</th>
+              <th className="tp-num">ML Target</th>
+              <th>Collection Rate</th>
+              <th className="tp-num">Share of Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((d) => {
+              const actual = Number(d.actual_collected || 0);
+              return (
+                <tr key={d.barangay}>
+                  <td style={{ fontWeight: 600 }}>{d.barangay}</td>
+                  <td className="tp-num" title={formatPesoExactFromMillions(actual)}>
+                    {formatPesoExactFromMillions(actual)}
+                  </td>
+                  <td className="tp-num" title={formatPesoExactFromMillions(d.forecasted_revenue)}>
+                    {formatPesoExactFromMillions(d.forecasted_revenue)}
+                  </td>
+                  <td>
+                    <RateBar pct={collectionRate(d)} />
+                  </td>
+                  <td className="tp-num">
+                    {totalMillions > 0 ? formatPercent((actual / totalMillions) * 100) : "0.0%"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </>
+    );
+  };
 
-  const headingColor = isDark ? "#f2f3f5" : "#0f172a";
-  const mutedColor = isDark ? "#b5bac1" : "#64748b";
+  const businessDetails = () => {
+    const rows = [...districts].sort((a, b) => Number(b.businesses || 0) - Number(a.businesses || 0));
+    return (
+      <table>
+        <thead>
+          <tr>
+            <th>Barangay</th>
+            <th className="tp-num">Registered Businesses</th>
+            <th className="tp-num">Share of Total</th>
+            <th className="tp-num">Avg. Tax per Business</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((d) => {
+            const biz = Number(d.businesses || 0);
+            const perBiz = biz > 0 ? Number(d.actual_collected || 0) / biz : 0;
+            return (
+              <tr key={d.barangay}>
+                <td style={{ fontWeight: 600 }}>{d.barangay}</td>
+                <td className="tp-num">{formatCount(biz)}</td>
+                <td className="tp-num">{totalBiz > 0 ? formatPercent((biz / totalBiz) * 100) : "0.0%"}</td>
+                <td className="tp-num" title={formatPesoExactFromMillions(perBiz)}>
+                  {formatPesoFromMillions(perBiz, 2)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    );
+  };
+
+  const complianceDetails = () => {
+    // Worst first: these are the barangays that need attention.
+    const rows = [...districts].sort(
+      (a, b) => Number(a.performance_score || 0) - Number(b.performance_score || 0)
+    );
+    const counts = { FULL: 0, PARTIAL: 0, DELINQUENT: 0 };
+    districts.forEach((d) => {
+      const s = riskStatus(d);
+      counts[s] = (counts[s] || 0) + 1;
+    });
+    return (
+      <>
+        <div className="tp-kv">
+          <div>
+            <div className="k">Full</div>
+            <div className="v" style={{ color: "var(--tp-success-text)" }}>{counts.FULL}</div>
+          </div>
+          <div>
+            <div className="k">Partial</div>
+            <div className="v" style={{ color: "var(--tp-warning-text)" }}>{counts.PARTIAL}</div>
+          </div>
+          <div>
+            <div className="k">Delinquent</div>
+            <div className="v" style={{ color: "var(--tp-danger-text)" }}>{counts.DELINQUENT}</div>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Barangay</th>
+              <th className="tp-num">Compliance</th>
+              <th>Collection Rate</th>
+              <th style={{ textAlign: "center" }}>Risk</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((d) => {
+              const status = riskStatus(d);
+              return (
+                <tr key={d.barangay}>
+                  <td style={{ fontWeight: 600 }}>{d.barangay}</td>
+                  <td className="tp-num" style={{ fontWeight: 600, color: complianceColor(d.performance_score) }}>
+                    {formatPercent(d.performance_score)}
+                  </td>
+                  <td>
+                    <RateBar pct={collectionRate(d)} />
+                  </td>
+                  <td style={{ textAlign: "center" }}>
+                    <span className={`badge ${RISK_BADGE[status] || "badge-gray"}`}>{status}</span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </>
+    );
+  };
 
   if (loading) {
-    return (
-      <div
-        style={{
-          padding: "30px",
-          color: mutedColor,
-        }}
-      >
-        Loading district analytics…
-      </div>
-    );
+    return <SkeletonPage cards={3} rows={8} />;
   }
 
   return (
-    <div className="taxpredict-districts">
-      {/* HOVER COVER STYLES FOR SUMMARY METRIC CARDS */}
-      <style>
-        {`
-          .taxpredict-districts
-          .metric-hover-card
-          .metric-cover {
-            position: absolute;
-            inset: 0;
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            padding: 20px;
-            opacity: 0;
-            transform: translateY(8px);
-            transition:
-              opacity 0.18s ease,
-              transform 0.18s ease;
-            pointer-events: none;
-            z-index: 5;
-            border-radius: inherit;
-          }
-
-          .taxpredict-districts
-          .metric-hover-card:hover
-          .metric-cover {
-            opacity: 1;
-            transform: translateY(0);
-          }
-
-          .taxpredict-districts
-          .metric-cover-title {
-            font-size: 16.5px;
-            font-weight: 800;
-            line-height: 1.2;
-            margin-bottom: 7px;
-          }
-
-          .taxpredict-districts
-          .metric-cover-text {
-            font-size: 12.5px;
-            line-height: 1.5;
-            font-weight: 600;
-          }
-        `}
-      </style>
-
+    <div>
       {/* ========================================================
           FILTERS
       ========================================================= */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "32px",
-          marginBottom: 18,
-          flexWrap: "wrap",
-        }}
-      >
-        {/* YEAR */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "8px",
-          }}
-        >
-          <label
-            style={{
-              fontWeight: 600,
-              color: isDark ? "#dbdee1" : "#0f172a",
-            }}
-          >
+      <div style={{ display: "flex", alignItems: "center", gap: 32, marginBottom: 18, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <label htmlFor="district-year" style={{ fontWeight: 600, color: "var(--tp-text)" }}>
             Year:
           </label>
-
           <select
+            id="district-year"
             value={year}
             onChange={(e) => setYear(e.target.value)}
-            style={{
-              padding: "8px 12px",
-              minWidth: "130px",
-              borderRadius: 6,
-              border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
-              background: isDark ? "#1e1f22" : "#ffffff",
-              color: isDark ? "#f2f3f5" : "#0f172a",
-              fontWeight: 500,
-              cursor: "pointer",
-              outline: "none",
-            }}
+            style={{ padding: "8px 12px", minWidth: 130, width: "auto", fontWeight: 500, cursor: "pointer" }}
           >
             <option value="ALL">Overall</option>
-
             {years.map((y) => (
               <option key={y} value={y}>
                 {y}
@@ -260,294 +336,118 @@ export default function DistrictsPage() {
           </select>
         </div>
 
-        {/* QUARTER */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "8px",
-            flexWrap: "wrap",
-          }}
-        >
-          <label
-            style={{
-              fontWeight: 600,
-              color: isDark ? "#dbdee1" : "#0f172a",
-            }}
-          >
-            Quarter:
-          </label>
-
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }} role="group" aria-label="Quarter">
+          <span style={{ fontWeight: 600, color: "var(--tp-text)" }}>Quarter:</span>
           {["ALL", "Q1", "Q2", "Q3", "Q4"].map((q) => {
-            const label = q === "ALL" ? "All" : q;
             const active = quarter === q;
-
             return (
               <button
                 key={q}
+                type="button"
+                aria-pressed={active}
                 onClick={() => setQuarter(q)}
                 style={{
                   padding: "8px 14px",
                   borderRadius: 6,
-                  border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
-                  background: active
-                    ? isDark
-                      ? "#5865f2"
-                      : "#2563eb"
-                    : isDark
-                    ? "#383a40"
-                    : "#f8fafc",
-                  color: active
-                    ? "#ffffff"
-                    : isDark
-                    ? "#dbdee1"
-                    : "#1e293b",
+                  border: "1px solid var(--tp-border-input)",
+                  background: active ? "var(--tp-accent)" : "var(--tp-control)",
+                  color: active ? "var(--tp-on-accent)" : "var(--tp-text-2)",
                   fontWeight: 600,
-                  cursor: "pointer",
-                  transition: "all 0.15s ease",
                 }}
               >
-                {label}
+                {q === "ALL" ? "All" : q}
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* ========================================================
-          CURRENT SELECTION
-      ========================================================= */}
-      <div
-        style={{
-          marginBottom: 20,
-          color: mutedColor,
-          fontSize: 14,
-        }}
-      >
-        Showing district analytics for{" "}
-        <strong style={{ color: headingColor }}>
-          {periodLabel}
-        </strong>
+      <div style={{ marginBottom: 20, color: "var(--tp-muted)", fontSize: 14 }}>
+        Showing district analytics for <strong style={{ color: "var(--tp-text)" }}>{periodLabel}</strong>
       </div>
 
       {/* ========================================================
-          HOVERABLE SUMMARY METRIC CARDS
+          SUMMARY CARDS (click for a breakdown)
       ========================================================= */}
-      <div
-        className="grid-3"
-        style={{
-          marginBottom: 20,
-        }}
-      >
-        {/* TOTAL BUSINESS TAX */}
-        <div
-          className="metric metric-hover-card"
-          style={{
-            position: "relative",
-            overflow: "hidden",
-            cursor: "help",
-            minHeight: 120,
-            background: isDark ? "#283347" : "#eff6ff",
-            border: "1.5px solid #60a5fa",
-          }}
-        >
-          <div className="lbl">Total Business Tax</div>
-
-          <div
-            className="val"
-            style={{
-              color: isDark ? "#93c5fd" : "#1d4ed8",
-            }}
-          >
-            ₱{total.toFixed(1)}M
-          </div>
-
-          <div
-            className="metric-cover"
-            style={{ background: "#93c5fd", color: "#1e1f22" }}
-          >
-            <div className="metric-cover-title" style={{ color: "#1e1f22" }}>
-              Total Business Tax
-            </div>
-            <div className="metric-cover-text" style={{ color: "#2b2d31" }}>
-              Combined actual business tax collected across all evaluated Cabuyao
-              barangays for {periodLabel}.
-            </div>
-          </div>
-        </div>
-
-        {/* REGISTERED BUSINESSES */}
-        <div
-          className="metric metric-hover-card"
-          style={{
-            position: "relative",
-            overflow: "hidden",
-            cursor: "help",
-            minHeight: 120,
-            background: isDark ? "#2f3147" : "#eef2ff",
-            border: "1.5px solid #818cf8",
-          }}
-        >
-          <div className="lbl">Total Registered Businesses</div>
-
-          <div
-            className="val"
-            style={{
-              color: isDark ? "#c7d2fe" : "#3730a3",
-            }}
-          >
-            {totalBiz.toLocaleString()}
-          </div>
-
-          <div
-            className="metric-cover"
-            style={{ background: "#c7d2fe", color: "#1e1f22" }}
-          >
-            <div className="metric-cover-title" style={{ color: "#1e1f22" }}>
-              Registered Businesses
-            </div>
-            <div className="metric-cover-text" style={{ color: "#2b2d31" }}>
-              Total active business establishments included in the district
-              assessment records for {periodLabel}.
-            </div>
-          </div>
-        </div>
-
-        {/* COMPLIANCE */}
-        <div
-          className="metric metric-hover-card"
-          style={{
-            position: "relative",
-            overflow: "hidden",
-            cursor: "help",
-            minHeight: 120,
-            background: isDark ? "#273832" : "#f0fdf4",
-            border: "1.5px solid #4ade80",
-          }}
-        >
-          <div className="lbl">Average Compliance Rate</div>
-
-          <div
-            className="val"
-            style={{
-              color: isDark ? "#86efac" : "#15803d",
-            }}
-          >
-            {avgComp}%
-          </div>
-
-          <div
-            className="metric-cover"
-            style={{ background: "#86efac", color: "#1e1f22" }}
-          >
-            <div className="metric-cover-title" style={{ color: "#1e1f22" }}>
-              Average Compliance Rate
-            </div>
-            <div className="metric-cover-text" style={{ color: "#2b2d31" }}>
-              Mean district performance score comparing actual tax collections
-              against ML-predicted revenue targets.
-            </div>
-          </div>
-        </div>
+      <div className="grid-3" style={{ marginBottom: 20 }}>
+        <StatCard
+          tone="blue"
+          label="Total Business Tax"
+          value={formatPesoFromMillions(totalMillions)}
+          valueTitle={formatPesoExactFromMillions(totalMillions)}
+          hint={`Actual tax collected across all barangays, ${periodLabel}`}
+          detailsTitle="Business Tax by Barangay"
+          detailsSubtitle={`Actual collections against ML targets · ${periodLabel}`}
+          details={taxDetails}
+        />
+        <StatCard
+          tone="indigo"
+          label="Total Registered Businesses"
+          value={formatCount(totalBiz)}
+          hint={`Active establishments in the assessment records, ${periodLabel}`}
+          detailsTitle="Registered Businesses by Barangay"
+          detailsSubtitle={periodLabel}
+          details={businessDetails}
+          modalSize="md"
+        />
+        <StatCard
+          tone="green"
+          label="Average Compliance Rate"
+          value={formatPercent(avgComp)}
+          hint="Mean performance score: actual collections vs. ML targets"
+          detailsTitle="Compliance by Barangay"
+          detailsSubtitle={`Lowest compliance first · ${periodLabel}`}
+          details={complianceDetails}
+        />
       </div>
 
       {/* ========================================================
-          COLLAPSIBLE DISTRICT DROPDOWN LIST
+          COLLAPSIBLE DISTRICT TABLE
       ========================================================= */}
       <div
-        onMouseEnter={() => setTableHovered(true)}
-        onMouseLeave={() => setTableHovered(false)}
-        style={{
-          background: isDark ? "#383a40" : "#ffffff",
-          border: `1px solid ${
-            tableHovered
-              ? isDark
-                ? "#5865f2"
-                : "#60a5fa"
-              : isDark
-              ? "#3f4147"
-              : "#e2e8f0"
-          }`,
-          borderRadius: 12,
-          overflow: "hidden",
-          marginBottom: 20,
-          transition: "border-color 0.18s ease, box-shadow 0.18s ease",
-          boxShadow: tableHovered
-            ? isDark
-              ? "0 4px 14px rgba(0, 0, 0, 0.28)"
-              : "0 4px 14px rgba(37, 99, 235, 0.08)"
-            : "none",
-        }}
+        className="card"
+        style={{ padding: 0, overflow: "hidden", marginBottom: 20 }}
       >
         <div
-          role="button"
-          tabIndex={0}
-          aria-expanded={tableOpen}
-          onClick={() => setTableOpen((prev) => !prev)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setTableOpen((prev) => !prev);
-            }
-          }}
           style={{
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
             gap: 12,
             padding: "16px 20px",
-            cursor: "pointer",
           }}
         >
-          <div>
-            <div
-              style={{
-                fontSize: 15,
-                fontWeight: 700,
-                color: headingColor,
-              }}
-            >
-              Barangay District Performance Breakdown ({districts.length}{" "}
-              Districts)
-            </div>
-            <div
-              style={{
-                fontSize: 12.5,
-                color: mutedColor,
-                marginTop: 2,
-              }}
-            >
-              Click to {tableOpen ? "collapse" : "expand"} the barangay revenue,
-              ML target, collection rate, compliance, and risk list
-            </div>
-          </div>
-
-          <div
+          <button
+            type="button"
+            aria-expanded={tableOpen}
+            onClick={() => setTableOpen((prev) => !prev)}
             style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              flexShrink: 0,
+              flex: 1,
+              border: "none",
+              background: "transparent",
+              padding: 0,
+              textAlign: "left",
+              display: "block",
             }}
           >
+            <div style={{ fontSize: 15, fontWeight: 700, color: "var(--tp-text)" }}>
+              Barangay District Performance Breakdown ({districts.length} Districts)
+            </div>
+            <div style={{ fontSize: 12.5, color: "var(--tp-muted)", marginTop: 2, fontWeight: 400 }}>
+              Click to {tableOpen ? "collapse" : "expand"} the barangay revenue, ML target, collection rate,
+              compliance, and risk list
+            </div>
+          </button>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
             {tableOpen && districts.length > 0 && (
               <select
+                aria-label="Filter by barangay"
                 value={selectedBarangay}
-                onClick={(e) => e.stopPropagation()}
                 onChange={(e) => setSelectedBarangay(e.target.value)}
-                style={{
-                  padding: "6px 10px",
-                  borderRadius: 6,
-                  fontSize: 12.5,
-                  border: isDark ? "1px solid #3f4147" : "1px solid #cbd5e1",
-                  background: isDark ? "#1e1f22" : "#f8fafc",
-                  color: isDark ? "#f2f3f5" : "#0f172a",
-                  cursor: "pointer",
-                }}
+                style={{ padding: "6px 10px", fontSize: 12.5, width: "auto", cursor: "pointer" }}
               >
-                <option value="ALL">
-                  All Barangays ({districts.length})
-                </option>
+                <option value="ALL">All Barangays ({districts.length})</option>
                 {districts.map((d) => (
                   <option key={d.barangay} value={d.barangay}>
                     {d.barangay}
@@ -555,95 +455,39 @@ export default function DistrictsPage() {
                 ))}
               </select>
             )}
-
-            <span
-              style={{
-                fontSize: 12,
-                fontWeight: 600,
-                color: mutedColor,
-              }}
+            <button
+              type="button"
+              onClick={() => setTableOpen((prev) => !prev)}
+              aria-label={tableOpen ? "Hide list" : "Show list"}
+              style={{ border: "none", background: "transparent", color: "var(--tp-muted)", fontSize: 12, fontWeight: 600 }}
             >
               {tableOpen ? "Hide list" : "Show list"}
-            </span>
-
-            <ChevronDown
-              size={18}
-              color={mutedColor}
-              style={{
-                transform: tableOpen ? "rotate(180deg)" : "rotate(0deg)",
-                transition: "transform 0.2s ease",
-              }}
-            />
+              <ChevronDown
+                size={18}
+                style={{ transform: tableOpen ? "rotate(180deg)" : "none", transition: "transform 0.2s ease" }}
+              />
+            </button>
           </div>
         </div>
 
         {tableOpen && (
-          <div
-            style={{
-              borderTop: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
-              overflowX: "auto",
-            }}
-          >
+          <div style={{ borderTop: "1px solid var(--tp-border)", overflowX: "auto" }}>
             <table>
               <thead>
                 <tr>
                   <th>District</th>
-
-                  <th
-                    style={{
-                      textAlign: "right",
-                    }}
-                  >
-                    Businesses
-                  </th>
-
-                  <th
-                    style={{
-                      textAlign: "right",
-                    }}
-                  >
-                    Actual Revenue
-                  </th>
-
-                  <th
-                    style={{
-                      textAlign: "right",
-                    }}
-                  >
-                    ML Target
-                  </th>
-
+                  <th className="tp-num">Businesses</th>
+                  <th className="tp-num">Actual Revenue</th>
+                  <th className="tp-num">ML Target</th>
                   <th>Collection Rate</th>
-
-                  <th
-                    style={{
-                      textAlign: "right",
-                    }}
-                  >
-                    Compliance
-                  </th>
-
-                  <th
-                    style={{
-                      textAlign: "center",
-                    }}
-                  >
-                    Risk
-                  </th>
+                  <th className="tp-num">Compliance</th>
+                  <th style={{ textAlign: "center" }}>Risk</th>
                 </tr>
               </thead>
-
               <tbody>
                 {visibleDistricts.length === 0 ? (
                   <tr>
-                    <td
-                      colSpan="7"
-                      style={{
-                        textAlign: "center",
-                        padding: "40px",
-                        color: mutedColor,
-                      }}
-                    >
+                    <td colSpan="7" style={{ textAlign: "center", padding: 40, color: "var(--tp-muted)" }}>
                       No district data available for this selection.
                     </td>
                   </tr>
@@ -652,155 +496,27 @@ export default function DistrictsPage() {
                     const actual = Number(d.actual_collected || 0);
                     const forecast = Number(d.forecasted_revenue || 0);
                     const performance = Number(d.performance_score || 0);
-
-                    const pct =
-                      forecast > 0
-                        ? Math.round((actual / forecast) * 100)
-                        : 0;
-
-                    const safePct = Math.max(0, Math.min(100, pct));
-
-                    const barColor =
-                      safePct >= 90
-                        ? "#4ade80"
-                        : safePct >= 75
-                        ? "#fbbf24"
-                        : "#f87171";
-
-                    const compColor =
-                      performance >= 85
-                        ? isDark
-                          ? "#4ade80"
-                          : "#16a34a"
-                        : performance >= 75
-                        ? isDark
-                          ? "#fbbf24"
-                          : "#d97706"
-                        : isDark
-                        ? "#f87171"
-                        : "#dc2626";
-
-                    const status =
-                      d.compliance_status ||
-                      (safePct >= 90
-                        ? "FULL"
-                        : safePct >= 75
-                        ? "PARTIAL"
-                        : "DELINQUENT");
-
-                    const riskCls =
-                      status === "FULL"
-                        ? "badge-green"
-                        : status === "PARTIAL"
-                        ? "badge-amber"
-                        : "badge-red";
+                    const status = riskStatus(d);
+                    const compColor = complianceColor(performance);
 
                     return (
                       <tr key={d.barangay}>
-                        {/* DISTRICT */}
-                        <td
-                          style={{
-                            fontWeight: 600,
-                          }}
-                        >
-                          {d.barangay}
+                        <td style={{ fontWeight: 600 }}>{d.barangay}</td>
+                        <td className="tp-num">{formatCount(d.businesses)}</td>
+                        <td className="tp-num" style={{ fontWeight: 600 }} title={formatPesoExactFromMillions(actual)}>
+                          {formatPesoFromMillions(actual)}
                         </td>
-
-                        {/* BUSINESSES */}
-                        <td
-                          style={{
-                            textAlign: "right",
-                          }}
-                        >
-                          {Number(d.businesses || 0).toLocaleString()}
+                        <td className="tp-num" style={{ color: "var(--tp-muted)" }} title={formatPesoExactFromMillions(forecast)}>
+                          {formatPesoFromMillions(forecast)}
                         </td>
-
-                        {/* ACTUAL REVENUE */}
-                        <td
-                          style={{
-                            textAlign: "right",
-                            fontWeight: 600,
-                          }}
-                        >
-                          ₱
-                          {actual.toLocaleString(undefined, {
-                            minimumFractionDigits: 1,
-                            maximumFractionDigits: 1,
-                          })}
-                        </td>
-
-                        {/* ML TARGET */}
-                        <td
-                          style={{
-                            textAlign: "right",
-                            color: mutedColor,
-                          }}
-                        >
-                          ₱
-                          {forecast.toLocaleString(undefined, {
-                            minimumFractionDigits: 1,
-                            maximumFractionDigits: 1,
-                          })}
-                        </td>
-
-                        {/* COLLECTION RATE */}
                         <td>
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 8,
-                            }}
-                          >
-                            <div
-                              style={{
-                                flex: 1,
-                                height: 6,
-                                background: isDark ? "#1e1f22" : "#e2e8f0",
-                                borderRadius: 3,
-                                overflow: "hidden",
-                              }}
-                            >
-                              <div
-                                style={{
-                                  height: 6,
-                                  width: `${safePct}%`,
-                                  background: barColor,
-                                  borderRadius: 3,
-                                }}
-                              />
-                            </div>
-
-                            <span
-                              style={{
-                                fontSize: 12,
-                                color: mutedColor,
-                                minWidth: 38,
-                              }}
-                            >
-                              {pct}%
-                            </span>
-                          </div>
+                          <RateBar pct={collectionRate(d)} />
                         </td>
-
-                        {/* PERFORMANCE */}
-                        <td
-                          style={{
-                            textAlign: "right",
-                            fontWeight: 600,
-                            color: compColor,
-                          }}
-                        >
-                          {performance.toFixed(1)}%
+                        <td className="tp-num" style={{ fontWeight: 600, color: compColor }}>
+                          {formatPercent(performance)}
                         </td>
-
-                        {/* RISK */}
-                        <td
-                          style={{
-                            textAlign: "center",
-                          }}
-                        >
-                          <span className={`badge ${riskCls}`}>{status}</span>
+                        <td style={{ textAlign: "center" }}>
+                          <span className={`badge ${RISK_BADGE[status] || "badge-gray"}`}>{status}</span>
                         </td>
                       </tr>
                     );
@@ -817,27 +533,20 @@ export default function DistrictsPage() {
       ========================================================= */}
       <div className="card">
         <div className="section-title">Collection Rate Interpretation</div>
-
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(3, 1fr)",
-            gap: 12,
-          }}
-        >
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
           {[
             {
-              color: "#4ade80",
+              color: "var(--tp-success)",
               label: "On Target (≥ 90%)",
               desc: "Business tax collection is meeting or exceeding the ML-predicted target.",
             },
             {
-              color: "#fbbf24",
+              color: "var(--tp-warning)",
               label: "Below Target (75–89%)",
               desc: "Moderate risk — enforcement follow-up recommended for underperforming sectors.",
             },
             {
-              color: "#f87171",
+              color: "var(--tp-danger)",
               label: "At Risk (< 75%)",
               desc: "High risk — priority audit and field inspection required in this district.",
             },
@@ -848,42 +557,15 @@ export default function DistrictsPage() {
                 display: "flex",
                 gap: 10,
                 padding: 12,
-                background: isDark ? "#2b2d31" : "#f8fafc",
+                background: "var(--tp-surface-2)",
                 borderRadius: 10,
-                border: isDark ? "1px solid #3f4147" : "1px solid #e2e8f0",
+                border: "1px solid var(--tp-border)",
               }}
             >
-              <div
-                style={{
-                  width: 12,
-                  height: 12,
-                  background: c.color,
-                  borderRadius: 3,
-                  flexShrink: 0,
-                  marginTop: 2,
-                }}
-              />
-
+              <div style={{ width: 12, height: 12, background: c.color, borderRadius: 3, flexShrink: 0, marginTop: 2 }} />
               <div>
-                <div
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    color: headingColor,
-                    marginBottom: 4,
-                  }}
-                >
-                  {c.label}
-                </div>
-
-                <div
-                  style={{
-                    fontSize: 11,
-                    color: mutedColor,
-                  }}
-                >
-                  {c.desc}
-                </div>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "var(--tp-text)", marginBottom: 4 }}>{c.label}</div>
+                <div style={{ fontSize: 11, color: "var(--tp-muted)" }}>{c.desc}</div>
               </div>
             </div>
           ))}
