@@ -1299,7 +1299,7 @@ def _upsert_businesses(rows, batch_id=None):
 
     inserted = 0
     if valid_rows:
-        chunk_size = 250
+        chunk_size = 1000
         for i in range(0, len(valid_rows), chunk_size):
             chunk = valid_rows[i:i + chunk_size]
             with get_engine().begin() as conn:
@@ -1364,17 +1364,78 @@ def _ensure_upload_tables(conn):
             PRIMARY KEY (batch_id, business_id, year, quarter)
         )
     """))
+    # "merge" adds/updates records; "replace" swapped out every record.
+    conn.execute(text("ALTER TABLE upload_batches ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'merge'"))
     _uploads_ready = True
 
 
-def _start_upload_batch(filename):
+_status_values_ready = False
+
+
+def _ensure_status_values():
+    """Let the compliance_status column store RENEW and NEW (it was created
+    for FULL / PARTIAL / DELINQUENT). Runs outside a transaction, as
+    Postgres requires for new enum values."""
+    global _status_values_ready
+    if _status_values_ready:
+        return
+    with read_conn() as conn:
+        for value in ("RENEW", "NEW"):
+            conn.execute(text(f"ALTER TYPE compliance_enum ADD VALUE IF NOT EXISTS '{value}'"))
+    _status_values_ready = True
+
+
+UPSERT_BUSINESS_SQL = """
+    INSERT INTO businesses (
+        business_id, business_size, business_category, barangay,
+        year, quarter, official_tax_due, tax_paid, compliance_status
+    ) VALUES (
+        :business_id, :business_size, :business_category, :barangay,
+        :year, :quarter, :official_tax_due, :tax_paid, :compliance_status
+    )
+    ON CONFLICT (business_id, year, quarter)
+    DO UPDATE SET
+        business_size = EXCLUDED.business_size,
+        business_category = EXCLUDED.business_category,
+        barangay = EXCLUDED.barangay,
+        official_tax_due = EXCLUDED.official_tax_due,
+        tax_paid = EXCLUDED.tax_paid,
+        compliance_status = EXCLUDED.compliance_status
+"""
+
+
+def _replace_businesses(rows, batch_id):
+    """Swap every business record for `rows`, in one transaction. The old
+    records are copied into the batch's backup first, so Undo can bring them
+    back. Their predictions are removed with them (generate again after)."""
+    with get_engine().begin() as conn:
+        conn.execute(text("""
+            INSERT INTO upload_backups (batch_id, business_id, year, quarter, previous)
+            SELECT :b, CAST(business_id AS TEXT), year, CAST(quarter AS TEXT),
+                   jsonb_build_object(
+                       'business_size', CAST(business_size AS TEXT),
+                       'business_category', business_category,
+                       'barangay', CAST(barangay AS TEXT),
+                       'official_tax_due', official_tax_due,
+                       'tax_paid', tax_paid,
+                       'compliance_status', CAST(compliance_status AS TEXT))
+            FROM businesses
+            ON CONFLICT DO NOTHING
+        """), {"b": batch_id})
+        replaced = conn.execute(text("DELETE FROM businesses")).rowcount
+        for i in range(0, len(rows), 2000):
+            conn.execute(text(UPSERT_BUSINESS_SQL), rows[i:i + 2000])
+    return len(rows), replaced
+
+
+def _start_upload_batch(filename, mode="merge"):
     auth = getattr(g, "auth", None) or {}
     with get_engine().begin() as conn:
         _ensure_upload_tables(conn)
         actor = _actor_name(conn, auth.get("uid")) or "Unknown"
         return conn.execute(
-            text("INSERT INTO upload_batches (user_id, actor, filename) VALUES (:uid, :actor, :fn) RETURNING id"),
-            {"uid": auth.get("uid"), "actor": actor, "fn": filename},
+            text("INSERT INTO upload_batches (user_id, actor, filename, mode) VALUES (:uid, :actor, :fn, :mode) RETURNING id"),
+            {"uid": auth.get("uid"), "actor": actor, "fn": filename, "mode": mode},
         ).scalar()
 
 
@@ -1407,8 +1468,14 @@ def _backup_rows(conn, batch_id, chunk):
     )
 
 
-def _finish_upload_batch(batch_id, saved):
+def _finish_upload_batch(batch_id, saved, replaced=None):
     with get_engine().begin() as conn:
+        if replaced is not None:
+            conn.execute(
+                text("UPDATE upload_batches SET rows_saved = :s, rows_new = :s, rows_updated = :r WHERE id = :b"),
+                {"s": saved, "r": replaced, "b": batch_id},
+            )
+            return
         counts = conn.execute(
             text("""
                 SELECT COUNT(*) FILTER (WHERE previous IS NULL) AS new_rows,
@@ -1430,7 +1497,7 @@ def list_uploads():
         with read_conn() as conn:
             _ensure_upload_tables(conn)
             rows = conn.execute(text("""
-                SELECT id, uploaded_at, actor, filename, rows_saved, rows_new, rows_updated, undone_at, undone_by
+                SELECT id, uploaded_at, actor, filename, mode, rows_saved, rows_new, rows_updated, undone_at, undone_by
                 FROM upload_batches ORDER BY uploaded_at DESC LIMIT 50
             """)).mappings().all()
         latest_active = next((r["id"] for r in rows if r["undone_at"] is None), None)
@@ -1460,28 +1527,32 @@ def undo_upload(batch_id):
             )).scalar()
             if latest != batch_id:
                 return jsonify({"status": "error", "message": "Only the most recent upload can be undone."}), 409
+            mode = conn.execute(text("SELECT mode FROM upload_batches WHERE id = :b"), {"b": batch_id}).scalar()
             backups = conn.execute(
                 text("SELECT business_id, year, quarter, previous FROM upload_backups WHERE batch_id = :b"),
                 {"b": batch_id},
             ).mappings().all()
-            removed = restored = 0
+            added, previous = [], []
             for b in backups:
-                key = {"bid": b["business_id"], "year": b["year"], "quarter": b["quarter"]}
+                key = {"business_id": b["business_id"], "year": b["year"], "quarter": b["quarter"]}
                 if b["previous"] is None:
-                    conn.execute(text(
-                        "DELETE FROM businesses WHERE business_id = :bid AND year = :year AND quarter = :quarter"
-                    ), key)
-                    removed += 1
+                    added.append(key)
                 else:
                     prev = b["previous"] if isinstance(b["previous"], dict) else json.loads(b["previous"])
-                    conn.execute(text("""
-                        UPDATE businesses SET business_size = :business_size, business_category = :business_category,
-                            barangay = :barangay, official_tax_due = :official_tax_due, tax_paid = :tax_paid,
-                            compliance_status = :compliance_status
-                        WHERE business_id = :bid AND year = :year AND quarter = :quarter
-                    """), {**key, **{k: prev.get(k) for k in (
+                    previous.append({**key, **{k: prev.get(k) for k in (
                         "business_size", "business_category", "barangay", "official_tax_due", "tax_paid", "compliance_status")}})
-                    restored += 1
+            if mode == "replace":
+                # This was the latest upload, so every record now is one it added.
+                removed = conn.execute(text("DELETE FROM businesses")).rowcount
+            else:
+                if added:
+                    conn.execute(text(
+                        "DELETE FROM businesses WHERE business_id = :business_id AND year = :year AND quarter = :quarter"
+                    ), added)
+                removed = len(added)
+            for i in range(0, len(previous), 2000):
+                conn.execute(text(UPSERT_BUSINESS_SQL), previous[i:i + 2000])
+            restored = len(previous)
             actor = _actor_name(conn, (getattr(g, "auth", None) or {}).get("uid")) or "Unknown"
             conn.execute(
                 text("UPDATE upload_batches SET undone_at = NOW(), undone_by = :a WHERE id = :b"),
@@ -1723,12 +1794,19 @@ def preview_businesses_file():
         if not file_storage.filename:
             return jsonify({"message": "No file selected."}), 400
 
-        from src.utils.clean_dataset import clean_dataset, validate_dataset, build_stats, read_uploaded_file
+        from src.utils.clean_dataset import read_uploaded_file
+        from src.utils.dataset_prep import prepare_dataset
         raw_df = read_uploaded_file(file_storage)
-        cleaned_df = clean_dataset(raw_df)
+        cleaned_df, notes = prepare_dataset(raw_df)
+        missing = [c for c in ("business_size", "business_category") if c not in cleaned_df.columns]
+        if missing:
+            return jsonify({"message": "The file has no " + " or ".join(c.replace("_", " ") for c in missing)
+                            + " column. Found: " + ", ".join(map(str, raw_df.columns)) + "."}), 400
 
         return jsonify({
             "status": "success",
+            "notes": notes,
+            "source_rows": int(len(raw_df)),
             "total_rows": int(len(cleaned_df)),
             "available_sizes": sorted(cleaned_df["business_size"].dropna().unique().tolist()),
             "available_categories": sorted(cleaned_df["business_category"].dropna().unique().tolist()),
@@ -1764,11 +1842,23 @@ def upload_businesses_file():
             "compliance_status": norm_status_filter,
         }
 
-        from src.utils.clean_dataset import clean_dataset, validate_dataset, build_stats, read_uploaded_file
+        replace_all = str(request.form.get("replace") or "").lower() in ("1", "true", "yes")
+        if replace_all and g.auth.get("role") != "head_of_office":
+            return jsonify({"message": "Only the Head of Office can replace all records."}), 403
+
+        from src.utils.clean_dataset import validate_dataset, build_stats, read_uploaded_file
+        from src.utils.dataset_prep import prepare_dataset, unknown_barangays
         raw_df = read_uploaded_file(file_storage)
-        cleaned_df = clean_dataset(raw_df)
-        cleaned_df["compliance_status"] = cleaned_df["compliance_status"].apply(normalize_business_status_value)
-        print(">>> 3. File parsed and cleaned successfully")
+        cleaned_df, notes = prepare_dataset(raw_df)
+        print(">>> 3. File parsed and cleaned successfully", notes)
+
+        unknown = unknown_barangays(cleaned_df)
+        if unknown:
+            return jsonify({
+                "status": "error",
+                "message": "Dataset validation failed.",
+                "errors": [f"Unknown barangay: {b}. Use one of Cabuyao's 18 barangays." for b in unknown[:50]],
+            }), 400
 
         for column, values in filters.items():
             if values and column in cleaned_df.columns:
@@ -1782,7 +1872,8 @@ def upload_businesses_file():
             return jsonify({
                 "status": "error",
                 "message": "Dataset validation failed.",
-                "errors": validation_errors[:200],
+                "errors": validation_errors[:200]
+                + [f"Columns found in the file: {', '.join(map(str, raw_df.columns))}"],
             }), 400
 
         rows = cleaned_df.to_dict(orient="records")
@@ -1797,21 +1888,40 @@ def upload_businesses_file():
                     row[key] = float(row[key])
 
         print(">>> 4. Attempting database insert...")
-        batch_id = _start_upload_batch(file_storage.filename)
-        inserted, skipped = _upsert_businesses(rows, batch_id)
-        _finish_upload_batch(batch_id, inserted)
+        _ensure_status_values()
+        replaced = None
+        if replace_all:
+            incomplete = [i for i, r in enumerate(rows) if any(r.get(f) in (None, "") for f in REQUIRED_FIELDS)]
+            if incomplete:
+                return jsonify({"message": f"{len(incomplete):,} rows are missing values, so nothing was replaced. "
+                                           f"First one: row {incomplete[0] + 2}."}), 400
+            batch_id = _start_upload_batch(file_storage.filename, mode="replace")
+            inserted, replaced = _replace_businesses(rows, batch_id)
+            skipped = []
+            _finish_upload_batch(batch_id, inserted, replaced=replaced)
+        else:
+            batch_id = _start_upload_batch(file_storage.filename)
+            inserted, skipped = _upsert_businesses(rows, batch_id)
+            _finish_upload_batch(batch_id, inserted)
         print(f">>> 5. DATABASE INSERT SUCCESS! {inserted} rows saved.")
 
         stats = build_stats(cleaned_df)
         log_activity(
             "Uploaded data",
             f"{file_storage.filename}: {inserted:,} records saved"
+            + (f", replacing {replaced:,} earlier records" if replaced is not None else "")
             + (f", {len(skipped):,} skipped" if skipped else ""),
         )
 
+        message = f"{inserted:,} records cleaned, saved, and ready."
+        if replaced is not None:
+            message = (f"All {replaced:,} earlier records were replaced by {inserted:,} new ones. "
+                       "Run Prediction to refresh the forecasts. Undo is available in Upload History.")
         return jsonify({
             "status": "success",
-            "message": f"{inserted} records cleaned, saved, and ready.",
+            "notes": notes,
+            "replaced": replaced,
+            "message": message,
             "rows_uploaded": inserted,
             "rows_skipped": skipped,
             "stats": stats,

@@ -10,19 +10,37 @@ const CACHE_MS = 5 * 60 * 1000;
 const cache = new Map(); // path -> { at, promise }
 const listeners = new Set();
 
+async function fetchJson(path) {
+  const res = await fetch(`${API_URL}${path}`, { headers: authHeaders() });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(body.message || `The server returned an error (${res.status}).`);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
+// Large lists come in pages: the hosting limits one response to about
+// 4.5 MB. "all:/api/predictions" loads the first page, then the rest at once.
+const PAGE_SIZE = 8000;
+async function fetchAllPages(path) {
+  const sep = path.includes("?") ? "&" : "?";
+  const first = await fetchJson(`${path}${sep}page=1&limit=${PAGE_SIZE}`);
+  const total = Number(first.total) || 0;
+  const pages = Math.ceil(total / PAGE_SIZE);
+  const rest = await Promise.all(
+    Array.from({ length: Math.max(0, pages - 1) }, (_, i) => fetchJson(`${path}${sep}page=${i + 2}&limit=${PAGE_SIZE}`))
+  );
+  const rows = [first, ...rest].flatMap((p) => p.rows || []);
+  return { rows, total: Math.max(total, rows.length) };
+}
+
 export async function getJson(path, { force = false } = {}) {
   const hit = cache.get(path);
   if (!force && hit && Date.now() - hit.at < CACHE_MS) return hit.promise;
 
-  const promise = fetch(`${API_URL}${path}`, { headers: authHeaders() }).then(async (res) => {
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const err = new Error(body.message || `The server returned an error (${res.status}).`);
-      err.status = res.status;
-      throw err;
-    }
-    return body;
-  });
+  const promise = path.startsWith("all:") ? fetchAllPages(path.slice(4)) : fetchJson(path);
   cache.set(path, { at: Date.now(), promise });
   // Failed requests are not kept, so the next visit tries again.
   promise.catch(() => {
@@ -80,13 +98,13 @@ const rowsOf = (data) =>
   Array.isArray(data) ? data : data?.rows || data?.predictions || data?.data || [];
 
 export function usePredictions() {
-  const res = useApiData("/api/predictions?page=1&limit=10000");
+  const res = useApiData("all:/api/predictions");
   const rows = useMemo(() => rowsOf(res.data), [res.data]);
   return { ...res, rows };
 }
 
 export function useBusinesses(enabled = true) {
-  const res = useApiData(enabled ? "/api/businesses" : null);
+  const res = useApiData(enabled ? "all:/api/businesses" : null);
   const rows = useMemo(() => rowsOf(res.data), [res.data]);
   return { ...res, rows, total: res.data?.total ?? 0 };
 }

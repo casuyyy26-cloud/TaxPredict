@@ -14,9 +14,9 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { useTheme } from "../../context/ThemeContext";
-import { API_URL, authHeaders } from "../../context/AppContext";
-import { invalidateData } from "../../data/api";
-import { InlineAlert } from "../../components/ui/Feedback";
+import { API_URL, authHeaders, useApp } from "../../context/AppContext";
+import { invalidateData, getJson } from "../../data/api";
+import { InlineAlert, useFeedback } from "../../components/ui/Feedback";
 import UploadHistory from "./UploadHistory";
 
 
@@ -101,6 +101,10 @@ export default function DataIngestionPage({ onVisualize }) {
   const [errors, setErrors] = useState([]);
   const [message, setMessage] = useState("");
   const [loadError, setLoadError] = useState("");
+  const [fileNotes, setFileNotes] = useState([]);
+  const [replaceAll, setReplaceAll] = useState(false);
+  const { isHeadOfOffice } = useApp();
+  const { toast, confirm } = useFeedback();
 
   const [openFilterGroups, setOpenFilterGroups] = useState({
     size: false,
@@ -123,11 +127,7 @@ export default function DataIngestionPage({ onVisualize }) {
     setOpenStatBoxes((prev) => ({ ...prev, [key]: !prev[key] }));
 
   useEffect(() => {
-    fetch(`${API_URL}/api/businesses`, { headers: authHeaders() })
-      .then((res) => {
-        if (!res.ok) throw new Error(`The server returned an error (${res.status}).`);
-        return res.json();
-      })
+    getJson("all:/api/businesses")
       .then((data) => {
         if (data && data.total > 0) {
           setRows(data.total);
@@ -188,6 +188,8 @@ export default function DataIngestionPage({ onVisualize }) {
     setErrors([]);
     setMessage("");
     setBusy("");
+    setFileNotes([]);
+    setReplaceAll(false);
     if (inputRef.current) inputRef.current.value = "";
   };
 
@@ -219,6 +221,7 @@ export default function DataIngestionPage({ onVisualize }) {
     api("/api/businesses/preview", { body })
       .then((d) => {
         setRows(d.total_rows ?? null);
+        setFileNotes(d.notes || []);
         if (d.available_categories?.length) {
           setCategories(d.available_categories);
         }
@@ -301,7 +304,7 @@ export default function DataIngestionPage({ onVisualize }) {
     setApplied(filters);
   };
 
-  const process = () => {
+  const process = async () => {
     if (!file && allDbRows.length > 0) {
       applyFiltersToExistingDb();
       setStep(2);
@@ -309,9 +312,22 @@ export default function DataIngestionPage({ onVisualize }) {
     }
     if (!file) return;
 
+    if (replaceAll) {
+      const ok = await confirm({
+        title: "Replace all existing records?",
+        message:
+          `Every business record now in the system will be removed and replaced by ${file.name}. ` +
+          "Forecasts are cleared until you run the prediction again. You can undo this from Upload History.",
+        confirmLabel: "Replace all records",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+
     run("process", async () => {
       const body = new FormData();
       body.append("file", file);
+      if (replaceAll) body.append("replace", "1");
       const send = (list) =>
         list.length === 0
           ? "ALL"
@@ -330,7 +346,8 @@ export default function DataIngestionPage({ onVisualize }) {
       setStats(d.stats);
       invalidateData(); // other pages now load the new records
       setApplied(filters);
-      setMessage("");
+      setMessage(d.message || "");
+      toast.success(d.message || "Records saved.", { duration: 8000 });
       setStep(2);
     });
   };
@@ -674,13 +691,24 @@ export default function DataIngestionPage({ onVisualize }) {
             )}
           </div>
 
+          {fileNotes.length > 0 && (
+            <InlineAlert type="info" style={{ marginTop: 14 }}>
+              {fileNotes.join(" ")}
+            </InlineAlert>
+          )}
+
           <div className="di-row">
-            <span
-              className="di-note"
-              style={{ color: "var(--tp-muted)" }}
-            >
-              Only rows matching your filters are processed and saved.
-            </span>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span className="di-note" style={{ color: "var(--tp-muted)" }}>
+                Only rows matching your filters are processed and saved.
+              </span>
+              {isHeadOfOffice && file && (
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--tp-text-2)", cursor: "pointer" }}>
+                  <input type="checkbox" checked={replaceAll} onChange={(e) => setReplaceAll(e.target.checked)} />
+                  Replace all existing records with this file
+                </label>
+              )}
+            </div>
             <button
               type="button"
               className="btn-primary"

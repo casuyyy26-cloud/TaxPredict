@@ -58,10 +58,20 @@ def predict_tax_due(
     }])
 
     try:
-        prediction = model.predict(row)[0]
+        prediction = predict_amounts(model, row)[0]
         return float(max(prediction, 0.0))
     except Exception:
         return float(tax_val * 1.05)
+
+
+def predict_amounts(model, frame):
+    """Predicted collections in pesos for each cohort row. A model trained on
+    the collection rate (paid / due, marked target_mode = "rate") is scaled
+    by the cohort's tax due; older models predict pesos directly."""
+    preds = np.asarray(model.predict(frame), dtype=float)
+    if getattr(model, "target_mode", "amount") == "rate":
+        preds = preds * frame["Total_Assessment"].to_numpy(dtype=float)
+    return preds
 
 
 # ------------------------------------------------------------------
@@ -125,7 +135,7 @@ def run_predictions(dry_run=False):
                 .reset_index()
             )
             cohort_df["Log_Total_Assessment"] = np.log1p(cohort_df["Total_Assessment"])
-            preds = model.predict(cohort_df)
+            preds = predict_amounts(model, cohort_df)
             for idx, r in cohort_df.iterrows():
                 key = (int(r["year"]), str(r["quarter"]), str(r["barangay"]), str(r["business_size"]))
                 denom = float(r["Total_Assessment"])

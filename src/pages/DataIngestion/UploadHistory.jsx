@@ -21,7 +21,10 @@ export default function UploadHistory() {
   async function undo(u) {
     const ok = await confirm({
       title: `Undo upload #${u.id}?`,
-      message: `${u.filename || "This upload"} (${when(u.uploaded_at)}). Records it added will be removed and records it changed will go back to their earlier values. Generate predictions again afterwards so the reports match.`,
+      message:
+        u.mode === "replace"
+          ? `${u.filename || "This upload"} (${when(u.uploaded_at)}) replaced every record. Undoing removes its ${formatCount(u.rows_saved)} records and brings back the ${formatCount(u.rows_updated)} earlier ones. Generate predictions again afterwards so the reports match.`
+          : `${u.filename || "This upload"} (${when(u.uploaded_at)}). Records it added will be removed and records it changed will go back to their earlier values. Generate predictions again afterwards so the reports match.`,
       confirmLabel: "Undo upload",
       danger: true,
     });
@@ -60,10 +63,24 @@ export default function UploadHistory() {
               { key: "id", label: "#", num: true },
               { key: "uploaded_at", label: "Uploaded", render: (u) => when(u.uploaded_at) },
               { key: "actor", label: "By" },
-              { key: "filename", label: "File", render: (u) => u.filename || "—" },
+              {
+                key: "filename",
+                label: "File",
+                render: (u) => (
+                  <>
+                    {u.filename || "—"}{" "}
+                    {u.mode === "replace" && <span className="badge badge-amber">Replaced all</span>}
+                  </>
+                ),
+              },
               { key: "rows_saved", label: "Records", num: true, render: (u) => formatCount(u.rows_saved) },
               { key: "rows_new", label: "New", num: true, render: (u) => formatCount(u.rows_new) },
-              { key: "rows_updated", label: "Changed", num: true, render: (u) => formatCount(u.rows_updated) },
+              {
+                key: "rows_updated",
+                label: "Changed / Replaced",
+                num: true,
+                render: (u) => formatCount(u.rows_updated),
+              },
               {
                 key: "undo",
                 label: "",
