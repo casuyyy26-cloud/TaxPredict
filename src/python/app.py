@@ -1299,31 +1299,14 @@ def _upsert_businesses(rows, batch_id=None):
 
     inserted = 0
     if valid_rows:
-        chunk_size = 1000
-        for i in range(0, len(valid_rows), chunk_size):
-            chunk = valid_rows[i:i + chunk_size]
-            with get_engine().begin() as conn:
+        # One transaction: the backup and the records are saved together or not at all.
+        with get_engine().begin() as conn:
+            for i in range(0, len(valid_rows), BULK_CHUNK):
+                chunk = valid_rows[i:i + BULK_CHUNK]
                 if batch_id is not None:
                     _backup_rows(conn, batch_id, chunk)
-                conn.execute(text("""
-                    INSERT INTO businesses (
-                        business_id, business_size, business_category, barangay,
-                        year, quarter, official_tax_due, tax_paid, compliance_status
-                    ) VALUES (
-                        :business_id, :business_size, :business_category, :barangay,
-                        :year, :quarter, :official_tax_due, :tax_paid, :compliance_status
-                    )
-                    ON CONFLICT (business_id, year, quarter)
-                    DO UPDATE SET
-                        business_size = EXCLUDED.business_size,
-                        business_category = EXCLUDED.business_category,
-                        barangay = EXCLUDED.barangay,
-                        official_tax_due = EXCLUDED.official_tax_due,
-                        tax_paid = EXCLUDED.tax_paid,
-                        compliance_status = EXCLUDED.compliance_status
-                """), chunk)
-            inserted += len(chunk)
-            print(f">>> Chunk uploaded... ({inserted} rows saved so far)")
+                inserted += _bulk_upsert(conn, chunk)
+                print(f">>> Chunk uploaded... ({inserted} rows saved so far)")
 
     return inserted, skipped
 
@@ -1385,14 +1368,22 @@ def _ensure_status_values():
     _status_values_ready = True
 
 
+# Rows go to the database as one array per column, so a chunk of thousands
+# of records is a single statement (one round trip) instead of one per row.
 UPSERT_BUSINESS_SQL = """
     INSERT INTO businesses (
         business_id, business_size, business_category, barangay,
         year, quarter, official_tax_due, tax_paid, compliance_status
-    ) VALUES (
-        :business_id, :business_size, :business_category, :barangay,
-        :year, :quarter, :official_tax_due, :tax_paid, :compliance_status
     )
+    SELECT business_id, CAST(business_size AS business_size_enum), business_category,
+           CAST(barangay AS barangay_enum), year, CAST(quarter AS quarter_enum),
+           official_tax_due, tax_paid, CAST(compliance_status AS compliance_enum)
+    FROM unnest(
+        CAST(:business_id AS TEXT[]), CAST(:business_size AS TEXT[]), CAST(:business_category AS TEXT[]),
+        CAST(:barangay AS TEXT[]), CAST(:year AS INTEGER[]), CAST(:quarter AS TEXT[]),
+        CAST(:official_tax_due AS NUMERIC[]), CAST(:tax_paid AS NUMERIC[]), CAST(:compliance_status AS TEXT[])
+    ) AS r(business_id, business_size, business_category, barangay, year, quarter,
+           official_tax_due, tax_paid, compliance_status)
     ON CONFLICT (business_id, year, quarter)
     DO UPDATE SET
         business_size = EXCLUDED.business_size,
@@ -1402,6 +1393,27 @@ UPSERT_BUSINESS_SQL = """
         tax_paid = EXCLUDED.tax_paid,
         compliance_status = EXCLUDED.compliance_status
 """
+BUSINESS_COLUMNS = ("business_id", "business_size", "business_category", "barangay", "year", "quarter",
+                    "official_tax_due", "tax_paid", "compliance_status")
+BULK_CHUNK = 5000
+
+
+def _bulk_upsert(conn, rows):
+    """Insert or update records, BULK_CHUNK per statement. A key that appears
+    twice keeps its last row (one statement can't update a row twice)."""
+    latest = {}
+    for r in rows:
+        latest[(str(r["business_id"]), int(r["year"]), str(r["quarter"]))] = r
+    rows = list(latest.values())
+    for i in range(0, len(rows), BULK_CHUNK):
+        chunk = rows[i:i + BULK_CHUNK]
+        params = {c: [r.get(c) for r in chunk] for c in BUSINESS_COLUMNS}
+        params["business_id"] = [str(v) for v in params["business_id"]]
+        params["year"] = [int(v) for v in params["year"]]
+        for c in ("official_tax_due", "tax_paid"):
+            params[c] = [None if v is None else float(v) for v in params[c]]
+        conn.execute(text(UPSERT_BUSINESS_SQL), params)
+    return len(rows)
 
 
 def _replace_businesses(rows, batch_id):
@@ -1423,9 +1435,8 @@ def _replace_businesses(rows, batch_id):
             ON CONFLICT DO NOTHING
         """), {"b": batch_id})
         replaced = conn.execute(text("DELETE FROM businesses")).rowcount
-        for i in range(0, len(rows), 2000):
-            conn.execute(text(UPSERT_BUSINESS_SQL), rows[i:i + 2000])
-    return len(rows), replaced
+        saved = _bulk_upsert(conn, rows)
+    return saved, replaced
 
 
 def _start_upload_batch(filename, mode="merge"):
@@ -1458,13 +1469,17 @@ def _backup_rows(conn, batch_id, chunk):
         data = {k: (float(v) if hasattr(v, "is_finite") else v) for k, v in dict(row).items()
                 if k in ("business_size", "business_category", "barangay", "official_tax_due", "tax_paid", "compliance_status")}
         previous[(str(row["business_id"]), int(row["year"]), str(row["quarter"]))] = json.dumps(data, default=str)
+    keys = list(keys)
     conn.execute(
         text("""
             INSERT INTO upload_backups (batch_id, business_id, year, quarter, previous)
-            VALUES (:batch, :bid, :year, :quarter, CAST(:previous AS JSONB))
+            SELECT :batch, k.business_id, k.year, k.quarter, CAST(k.previous AS JSONB)
+            FROM unnest(CAST(:ids AS TEXT[]), CAST(:years AS INTEGER[]), CAST(:quarters AS TEXT[]),
+                        CAST(:previous AS TEXT[])) AS k(business_id, year, quarter, previous)
             ON CONFLICT DO NOTHING
         """),
-        [{"batch": batch_id, "bid": k[0], "year": k[1], "quarter": k[2], "previous": previous.get(k)} for k in keys],
+        {"batch": batch_id, "ids": [k[0] for k in keys], "years": [k[1] for k in keys],
+         "quarters": [k[2] for k in keys], "previous": [previous.get(k) for k in keys]},
     )
 
 
@@ -1546,13 +1561,16 @@ def undo_upload(batch_id):
                 removed = conn.execute(text("DELETE FROM businesses")).rowcount
             else:
                 if added:
-                    conn.execute(text(
-                        "DELETE FROM businesses WHERE business_id = :business_id AND year = :year AND quarter = :quarter"
-                    ), added)
+                    conn.execute(text("""
+                        DELETE FROM businesses b
+                        USING unnest(CAST(:ids AS TEXT[]), CAST(:years AS INTEGER[]), CAST(:quarters AS TEXT[]))
+                              AS k(business_id, year, quarter)
+                        WHERE CAST(b.business_id AS TEXT) = k.business_id AND b.year = k.year
+                          AND CAST(b.quarter AS TEXT) = k.quarter
+                    """), {"ids": [str(a["business_id"]) for a in added], "years": [int(a["year"]) for a in added],
+                           "quarters": [str(a["quarter"]) for a in added]})
                 removed = len(added)
-            for i in range(0, len(previous), 2000):
-                conn.execute(text(UPSERT_BUSINESS_SQL), previous[i:i + 2000])
-            restored = len(previous)
+            restored = _bulk_upsert(conn, previous)
             actor = _actor_name(conn, (getattr(g, "auth", None) or {}).get("uid")) or "Unknown"
             conn.execute(
                 text("UPDATE upload_batches SET undone_at = NOW(), undone_by = :a WHERE id = :b"),
