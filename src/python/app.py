@@ -2003,10 +2003,25 @@ def generate_predictions():
         return jsonify({"status": "error", "message": str(getattr(e, "orig", e)).strip()}), 500
 
 
+_prediction_columns_ready = False
+
+
+def _ensure_prediction_columns():
+    """predictions.tax_due (the assessment) is filled by Run Prediction; make
+    sure the column exists before the first run so reads don't fail."""
+    global _prediction_columns_ready
+    if _prediction_columns_ready:
+        return
+    with read_conn() as conn:
+        conn.execute(text("ALTER TABLE predictions ADD COLUMN IF NOT EXISTS tax_due NUMERIC"))
+    _prediction_columns_ready = True
+
+
 @app.route("/api/predictions", methods=["GET"])
 @require_role("viewer")
 def get_predictions():
     try:
+        _ensure_prediction_columns()
         page = int(request.args.get("page", 1))
         limit_param = request.args.get("limit")
         limit = int(limit_param) if limit_param is not None else None
@@ -2019,6 +2034,7 @@ def get_predictions():
         base_select = """
             SELECT business_id, barangay, business_size, business_category, year, quarter,
                    CAST(forecasted_revenue AS DOUBLE PRECISION) AS forecasted_revenue,
+                   CAST(tax_due AS DOUBLE PRECISION) AS tax_due,
                    CAST(actual_collected AS DOUBLE PRECISION) AS actual_collected,
                    CAST(actual_tax_gap AS DOUBLE PRECISION) AS actual_tax_gap,
                    CAST(tax_gap_percentage AS DOUBLE PRECISION) AS tax_gap_percentage,
@@ -2055,6 +2071,7 @@ def get_predictions():
 @require_role("viewer")
 def get_districts():
     try:
+        _ensure_prediction_columns()
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 50))
         offset = (page - 1) * limit
@@ -2070,9 +2087,10 @@ def get_districts():
                 SUM(p.actual_tax_gap) / 1000000.0 AS actual_tax_gap,
                 SUM(p.actual_collected) / 1000000.0 AS actual_collected,
                 SUM(p.forecasted_revenue) / 1000000.0 AS forecasted_revenue,
+                SUM(p.tax_due) / 1000000.0 AS tax_due,
                 CASE
-                    WHEN SUM(p.forecasted_revenue) > 0
-                    THEN (SUM(p.actual_collected) / SUM(p.forecasted_revenue)) * 100.0
+                    WHEN SUM(p.tax_due) > 0
+                    THEN (SUM(p.actual_collected) / SUM(p.tax_due)) * 100.0
                     ELSE AVG(p.performance_score)
                 END AS performance_score
             FROM predictions p

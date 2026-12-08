@@ -159,15 +159,15 @@ def run_predictions(dry_run=False):
         ratio = cohort_ratios.get((int(year), str(quarter), str(barangay), str(size)), FALLBACK_RATIO)
         forecasted_revenue = avg_tax * ratio
         actual_collected = avg_paid
-        actual_tax_gap = max(0.0, forecasted_revenue - actual_collected)
 
-        tax_gap_percentage = (
-            (actual_tax_gap / forecasted_revenue * 100.0) if forecasted_revenue > 0 else 0.0
-        )
-        performance_score = (
-            min(100.0, (actual_collected / forecasted_revenue * 100.0))
-            if forecasted_revenue > 0 else 0.0
-        )
+        # Tax gap and performance follow the paper (TG = A - C) and the model
+        # study's export: measured against the tax due (assessment), not the
+        # forecast. Not clipped at zero, so totals equal assessment minus
+        # collections exactly; an overpayment shows as a negative gap.
+        tax_due = avg_tax
+        actual_tax_gap = tax_due - actual_collected
+        tax_gap_percentage = (actual_tax_gap / tax_due * 100.0) if tax_due > 0 else 0.0
+        performance_score = (actual_collected / tax_due * 100.0) if tax_due > 0 else 100.0
 
         predictions_data.append({
             "business_id": str(b_id),
@@ -177,6 +177,7 @@ def run_predictions(dry_run=False):
             "year": int(year),
             "quarter": str(quarter),
             "forecasted_revenue": round(forecasted_revenue, 2),
+            "tax_due": round(tax_due, 2),
             "actual_collected": round(actual_collected, 2),
             "actual_tax_gap": round(actual_tax_gap, 2),
             "tax_gap_percentage": round(tax_gap_percentage, 2),
@@ -193,6 +194,7 @@ def run_predictions(dry_run=False):
     periods = sorted({(p["year"], p["quarter"]) for p in predictions_data})
 
     with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE predictions ADD COLUMN IF NOT EXISTS tax_due NUMERIC"))
         for year, quarter in periods:
             conn.execute(
                 text("DELETE FROM predictions WHERE year = :year AND quarter = :quarter"),
@@ -204,10 +206,10 @@ def run_predictions(dry_run=False):
             conn.execute(text("""
                 INSERT INTO predictions (
                     business_id, barangay, business_size, business_category, year, quarter,
-                    forecasted_revenue, actual_collected, actual_tax_gap, tax_gap_percentage, performance_score
+                    forecasted_revenue, tax_due, actual_collected, actual_tax_gap, tax_gap_percentage, performance_score
                 ) VALUES (
                     :business_id, :barangay, :business_size, :business_category, :year, :quarter,
-                    :forecasted_revenue, :actual_collected, :actual_tax_gap, :tax_gap_percentage, :performance_score
+                    :forecasted_revenue, :tax_due, :actual_collected, :actual_tax_gap, :tax_gap_percentage, :performance_score
                 )
             """), chunk)
             print(

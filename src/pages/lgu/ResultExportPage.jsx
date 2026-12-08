@@ -25,8 +25,9 @@ const val = (row, keys) => {
 const forecastOf = (r) => val(r, ['forecasted_revenue', 'forecast_revenue', 'predicted_revenue']);
 const collectedOf = (r) => val(r, ['actual_collected', 'actual_revenue', 'collected_revenue']);
 const gapOf = (r) => val(r, ['actual_tax_gap', 'tax_gap']);
+const dueOf = (r) => val(r, ['tax_due']);
 
-const risk = (gap) => (gap === 0 ? ['No tax gap', '#16a34a'] : gap <= 2000000 ? ['Tax gap', '#b45309'] : ['High tax gap', '#dc2626']);
+const risk = (gap) => (gap <= 0 ? ['No tax gap', '#16a34a'] : gap <= 2000000 ? ['Tax gap', '#b45309'] : ['High tax gap', '#dc2626']);
 
 const PRINT_CSS = `
   body{font-family:Segoe UI,Roboto,sans-serif;padding:40px;color:#0f172a}
@@ -72,8 +73,8 @@ function byPeriod(rows) {
   const g = {};
   rows.forEach((r) => {
     const k = `${r.year} ${String(r.quarter).toUpperCase()}`;
-    (g[k] ||= { f: 0, c: 0, g: 0 });
-    g[k].f += forecastOf(r); g[k].c += collectedOf(r); g[k].g += gapOf(r);
+    (g[k] ||= { f: 0, d: 0, c: 0, g: 0 });
+    g[k].f += forecastOf(r); g[k].d += dueOf(r); g[k].c += collectedOf(r); g[k].g += gapOf(r);
   });
   return Object.entries(g).sort(([a], [b]) => a.localeCompare(b));
 }
@@ -82,8 +83,8 @@ function byBarangay(rows) {
   const g = {};
   rows.forEach((r) => {
     const k = String(r.barangay || 'UNKNOWN').toUpperCase();
-    (g[k] ||= { n: 0, f: 0, c: 0, g: 0, p: [] });
-    g[k].n += 1; g[k].f += forecastOf(r); g[k].c += collectedOf(r); g[k].g += gapOf(r);
+    (g[k] ||= { n: 0, f: 0, d: 0, c: 0, g: 0, p: [] });
+    g[k].n += 1; g[k].f += forecastOf(r); g[k].d += dueOf(r); g[k].c += collectedOf(r); g[k].g += gapOf(r);
     if (r.performance_score !== null && r.performance_score !== undefined) g[k].p.push(Number(r.performance_score));
   });
   return Object.entries(g).sort(([, a], [, b]) => b.g - a.g);
@@ -266,43 +267,44 @@ function inspectionHtml(list) {
 // spreadsheet exports
 // ------------------------------------------------------------------
 const RECORD_HEADERS = ['Business ID', 'Barangay', 'Business Size', 'Business Category', 'Year', 'Quarter',
-  'Forecasted Revenue', 'Actual Collected', 'Tax Gap', 'Tax Gap %', 'Performance Score'];
+  'Forecasted Revenue', 'Tax Due', 'Actual Collected', 'Tax Gap', 'Tax Gap %', 'Performance Score'];
 const recordRow = (r) => [r.business_id, r.barangay, r.business_size, r.business_category, r.year, r.quarter,
-  forecastOf(r), collectedOf(r), gapOf(r), Number(r.tax_gap_percentage ?? 0), Number(r.performance_score ?? 0)];
+  forecastOf(r), dueOf(r), collectedOf(r), gapOf(r), Number(r.tax_gap_percentage ?? 0), Number(r.performance_score ?? 0)];
 
 function bySize(rows) {
   const g = {};
   rows.forEach((r) => {
     const k = String(r.business_size || 'UNKNOWN').toUpperCase();
-    (g[k] ||= { n: 0, f: 0, c: 0, g: 0 });
-    g[k].n += 1; g[k].f += forecastOf(r); g[k].c += collectedOf(r); g[k].g += gapOf(r);
+    (g[k] ||= { n: 0, f: 0, d: 0, c: 0, g: 0 });
+    g[k].n += 1; g[k].f += forecastOf(r); g[k].d += dueOf(r); g[k].c += collectedOf(r); g[k].g += gapOf(r);
   });
   return Object.entries(g).sort(([, a], [, b]) => b.g - a.g);
 }
 
+// collection rate = collected / tax due (assessment), as in the paper
 const rate = (c, f) => (f > 0 ? Math.round((c / f) * 1000) / 10 : '');
 
 function excelSheets(rows) {
   return [
     {
       name: 'By Period',
-      headers: ['Period', 'Forecasted Revenue', 'Actual Collected', 'Tax Gap', 'Collection Rate %'],
-      rows: byPeriod(rows).map(([k, v]) => [k, v.f, v.c, v.g, rate(v.c, v.f)]),
-      numeric: [1, 2, 3, 4],
+      headers: ['Period', 'Forecasted Revenue', 'Tax Due', 'Actual Collected', 'Tax Gap', 'Collection Rate %'],
+      rows: byPeriod(rows).map(([k, v]) => [k, v.f, v.d, v.c, v.g, rate(v.c, v.d)]),
+      numeric: [1, 2, 3, 4, 5],
     },
     {
       name: 'By Barangay',
-      headers: ['Barangay', 'Records', 'Forecasted Revenue', 'Actual Collected', 'Tax Gap', 'Collection Rate %', 'Risk'],
-      rows: byBarangay(rows).map(([k, v]) => [k, v.n, v.f, v.c, v.g, rate(v.c, v.f), risk(v.g)[0]]),
-      numeric: [2, 3, 4, 5],
+      headers: ['Barangay', 'Records', 'Forecasted Revenue', 'Tax Due', 'Actual Collected', 'Tax Gap', 'Collection Rate %', 'Risk'],
+      rows: byBarangay(rows).map(([k, v]) => [k, v.n, v.f, v.d, v.c, v.g, rate(v.c, v.d), risk(v.g)[0]]),
+      numeric: [2, 3, 4, 5, 6],
     },
     {
       name: 'By Business Size',
-      headers: ['Business Size', 'Records', 'Forecasted Revenue', 'Actual Collected', 'Tax Gap', 'Collection Rate %'],
-      rows: bySize(rows).map(([k, v]) => [k, v.n, v.f, v.c, v.g, rate(v.c, v.f)]),
-      numeric: [2, 3, 4, 5],
+      headers: ['Business Size', 'Records', 'Forecasted Revenue', 'Tax Due', 'Actual Collected', 'Tax Gap', 'Collection Rate %'],
+      rows: bySize(rows).map(([k, v]) => [k, v.n, v.f, v.d, v.c, v.g, rate(v.c, v.d)]),
+      numeric: [2, 3, 4, 5, 6],
     },
-    { name: 'Prediction Records', headers: RECORD_HEADERS, rows: rows.map(recordRow), numeric: [6, 7, 8, 9, 10] },
+    { name: 'Prediction Records', headers: RECORD_HEADERS, rows: rows.map(recordRow), numeric: [6, 7, 8, 9, 10, 11] },
   ];
 }
 

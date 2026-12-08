@@ -252,6 +252,7 @@ export default function AnalyticsPage() {
           gap: 0,
           collected: 0,
           forecast: 0,
+          due: 0,
           count: 0,
         };
       }
@@ -261,6 +262,7 @@ export default function AnalyticsPage() {
         toNumber(prediction.actual_collected) / 1_000_000;
       result[size].forecast +=
         toNumber(prediction.forecasted_revenue) / 1_000_000;
+      result[size].due += toNumber(prediction.tax_due) / 1_000_000;
       result[size].count += 1;
     });
 
@@ -281,9 +283,10 @@ export default function AnalyticsPage() {
     const groups = {};
     activePredictions.forEach((p) => {
       const name = p.barangay || "Unknown";
-      if (!groups[name]) groups[name] = { barangay: name, collected: 0, forecast: 0, gap: 0, count: 0 };
+      if (!groups[name]) groups[name] = { barangay: name, collected: 0, forecast: 0, due: 0, gap: 0, count: 0 };
       groups[name].collected += toNumber(p.actual_collected);
       groups[name].forecast += toNumber(p.forecasted_revenue);
+      groups[name].due += toNumber(p.tax_due);
       groups[name].gap += toNumber(p.actual_tax_gap);
       groups[name].count += 1;
     });
@@ -382,11 +385,13 @@ export default function AnalyticsPage() {
         (total, prediction) => total + toNumber(prediction.forecasted_revenue),
         0
       );
+      const due = rows.reduce((total, prediction) => total + toNumber(prediction.tax_due), 0);
 
       return {
         period: q,
         actual: actual / 1_000_000,
         forecast: forecast / 1_000_000,
+        due: due / 1_000_000,
         hasRows: rows.length > 0,
       };
     }).filter((item) => item.hasRows);
@@ -431,8 +436,8 @@ export default function AnalyticsPage() {
           ? ((item.collected / totalCollectedM) * 100).toFixed(1)
           : "0.0",
       collectionRate:
-        item.forecast > 0
-          ? Math.round((item.collected / item.forecast) * 100)
+        item.due > 0
+          ? Math.round((item.collected / item.due) * 100)
           : 0,
       fill: PIE_COLORS[idx % PIE_COLORS.length],
       borderColor: PIE_BORDER_COLORS[idx % PIE_BORDER_COLORS.length],
@@ -535,6 +540,7 @@ export default function AnalyticsPage() {
                             <th>Quarter</th>
                             <th className="tp-num">Actual</th>
                             <th className="tp-num">Forecast</th>
+                            <th className="tp-num">Tax Due</th>
                             <th className="tp-num">Collection Rate</th>
                           </tr>
                         </thead>
@@ -544,8 +550,9 @@ export default function AnalyticsPage() {
                               <td style={{ fontWeight: 600 }}>{r.period}</td>
                               <td className="tp-num">{formatPeso(r.actual * 1e6)}</td>
                               <td className="tp-num">{formatPeso(r.forecast * 1e6)}</td>
+                              <td className="tp-num">{formatPeso(r.due * 1e6)}</td>
                               <td className="tp-num">
-                                {r.forecast > 0 ? formatPercent((r.actual / r.forecast) * 100) : "—"}
+                                {r.due > 0 ? formatPercent((r.actual / r.due) * 100) : "—"}
                               </td>
                             </tr>
                           ))}
@@ -599,6 +606,7 @@ export default function AnalyticsPage() {
                   rowTitle={(r) => `Open ${r.barangay} profile`}
                   columns={barangayColumns([
                     { key: "forecast", label: "Forecast", num: true, render: (r) => formatPeso(r.forecast) },
+                    { key: "due", label: "Tax Due", num: true, render: (r) => formatPeso(r.due) },
                     { key: "collected", label: "Actual", num: true, render: (r) => formatPeso(r.collected) },
                     {
                       key: "difference",
@@ -618,8 +626,8 @@ export default function AnalyticsPage() {
                       key: "rate",
                       label: "Collection Rate",
                       num: true,
-                      sortValue: (r) => (r.forecast > 0 ? r.collected / r.forecast : null),
-                      render: (r) => (r.forecast > 0 ? formatPercent((r.collected / r.forecast) * 100) : "—"),
+                      sortValue: (r) => (r.due > 0 ? r.collected / r.due : null),
+                      render: (r) => (r.due > 0 ? formatPercent((r.collected / r.due) * 100) : "—"),
                     },
                   ])}
                 />
@@ -720,7 +728,7 @@ export default function AnalyticsPage() {
                           <td className="tp-num">{formatPeso(r.gap * 1e6)}</td>
                           <td className="tp-num">{formatPeso(r.collected * 1e6)}</td>
                           <td className="tp-num">
-                            {r.forecast > 0 ? formatPercent((r.collected / r.forecast) * 100) : "—"}
+                            {r.due > 0 ? formatPercent((r.collected / r.due) * 100) : "—"}
                           </td>
                           <td style={{ textAlign: "center" }}>
                             <span className={`badge ${r.gap >= 2 ? "badge-red" : "badge-green"}`}>

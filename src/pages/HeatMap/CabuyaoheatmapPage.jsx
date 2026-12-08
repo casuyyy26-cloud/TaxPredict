@@ -356,6 +356,7 @@ export default function CabuyaoheatmapPage() {
           actualGap: 0,
           historicalGap: 0,
           forecastedRevenue: 0,
+          taxDue: 0,
           actualCollected: 0,
           performanceValues: [],
           recordCount: 0,
@@ -380,6 +381,7 @@ export default function CabuyaoheatmapPage() {
           row?.forecast ??
           0
       );
+      item.taxDue += Number(row?.tax_due ?? 0);
       item.actualCollected += Number(
         row?.actual_collected ??
           row?.actual_revenue ??
@@ -443,6 +445,7 @@ export default function CabuyaoheatmapPage() {
           actualGap: data?.actualGap || 0,
           historicalGap: data?.historicalGap || 0,
           forecastedRevenue: data?.forecastedRevenue || 0,
+          taxDue: data?.taxDue || 0,
           actualCollected: data?.actualCollected || 0,
           performance: data?.performance ?? null,
           status: data?.status || "noData",
@@ -1635,7 +1638,8 @@ const STATUS_BADGE = {
 };
 
 function BarangayTable({ rows, columns, totalGap = 0, totalCollected = 0, onOpen }) {
-  const rateOf = (b) => (b.forecastedRevenue > 0 ? (b.actualCollected / b.forecastedRevenue) * 100 : null);
+  // Collection rate = collected / tax due (assessment), as in the paper.
+  const rateOf = (b) => (b.taxDue > 0 ? (b.actualCollected / b.taxDue) * 100 : null);
   const DEFS = {
     status: {
       label: "Status",

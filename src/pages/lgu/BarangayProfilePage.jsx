@@ -32,13 +32,15 @@ const num = (v) => {
 };
 
 function totals(rows) {
-  const t = { forecast: 0, actual: 0, gap: 0, count: rows.length };
+  const t = { forecast: 0, due: 0, actual: 0, gap: 0, count: rows.length };
   rows.forEach((r) => {
     t.forecast += num(r.forecasted_revenue);
+    t.due += num(r.tax_due);
     t.actual += num(r.actual_collected);
     t.gap += num(r.actual_tax_gap);
   });
-  t.rate = t.forecast > 0 ? (t.actual / t.forecast) * 100 : null;
+  // Collection rate = collected / tax due (assessment), as in the paper.
+  t.rate = t.due > 0 ? (t.actual / t.due) * 100 : null;
   return t;
 }
 
@@ -136,6 +138,7 @@ export default function BarangayProfilePage({ name }) {
     { key: "key", label: first, bold: true },
     { key: "count", label: "Records", num: true, render: (r) => formatCount(r.count) },
     { key: "forecast", label: "Forecast", num: true, render: (r) => formatPeso(r.forecast) },
+    { key: "due", label: "Tax Due", num: true, render: (r) => formatPeso(r.due) },
     { key: "actual", label: "Collected", num: true, render: (r) => formatPeso(r.actual) },
     { key: "gap", label: "Tax Gap", num: true, render: (r) => formatPeso(r.gap) },
     { key: "rate", label: "Collection Rate", num: true, render: (r) => (r.rate === null ? "—" : formatPercent(r.rate)) },
@@ -220,7 +223,7 @@ export default function BarangayProfilePage({ name }) {
               label="Tax Gap"
               value={formatPesoCompact(t.gap)}
               valueTitle={formatPeso(t.gap)}
-              hint="Forecast minus actual collections"
+              hint="Tax due minus actual collections"
               trend={previous ? { change: change(t.gap, "gap"), goodWhenUp: false, label: previous.label } : undefined}
             />
             <StatCard

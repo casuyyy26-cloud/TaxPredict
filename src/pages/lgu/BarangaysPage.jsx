@@ -19,10 +19,11 @@ import {
 // /api/districts returns money in millions of pesos (the backend divides by
 // 1,000,000). The format helpers turn that into "₱26.4M" with exact tooltips.
 
+// Collection rate = collected / tax due (assessment), as in the paper.
 function collectionRate(d) {
   const actual = Number(d.actual_collected || 0);
-  const forecast = Number(d.forecasted_revenue || 0);
-  return forecast > 0 ? Math.round((actual / forecast) * 100) : 0;
+  const due = Number(d.tax_due || 0);
+  return due > 0 ? Math.round((actual / due) * 100) : 0;
 }
 
 function riskStatus(d) {
