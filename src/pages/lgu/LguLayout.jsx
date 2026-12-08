@@ -12,6 +12,8 @@ import {
   Eye,
   KeyRound,
   History,
+  ClipboardCheck,
+  Search,
   Menu,
   X,
 } from 'lucide-react';
@@ -31,6 +33,8 @@ import AboutUsPage from './AboutUsPage';
 import ChangePasswordPage from './ChangePasswordPage';
 import BarangayProfilePage from './BarangayProfilePage';
 import ActivityLogPage from './ActivityLogPage';
+import InspectionsPage from './InspectionsPage';
+import BusinessLookupPage from './BusinessLookupPage';
 // Loaded on first visit: the map library and boundary data are large.
 const CabuyaoheatmapPage = lazy(() => import('../HeatMap/CabuyaoheatmapPage'));
 
@@ -44,6 +48,8 @@ const NAV = [
   { id: 'ingestion', label: 'Data Ingestion & Prep', icon: Database, path: '/data-ingestion' },
   { id: 'heatmap', label: 'Cabuyao Heatmap', icon: Map, path: '/heatmap' },
   { id: 'reports', label: 'Reports & Export', icon: FileOutput, path: '/reports' },
+  { id: 'inspections', label: 'Field Inspections', icon: ClipboardCheck, path: '/inspections' },
+  { id: 'lookup', label: 'Business Lookup', icon: Search, path: '/lookup' },
   { id: 'personnel', label: 'Manage Personnel', icon: Users, path: '/personnel' },
   { id: 'activity', label: 'Activity Log', icon: History, path: '/activity' },
   { id: 'about', label: 'About Us', icon: Info, path: '/about' },
@@ -82,13 +88,20 @@ export default function LguLayout() {
   const barangayMatch = path.match(/^\/barangay\/(.+)$/);
   const barangayName = barangayMatch ? decodeURIComponent(barangayMatch[1]) : null;
   const canSeeBarangays = canAccessPage('analytics') || canAccessPage('heatmap');
+  // One business's history: /business/<id>, for staff with Business Lookup.
+  const businessMatch = path.match(/^\/business\/(.+)$/);
+  const businessId = businessMatch ? decodeURIComponent(businessMatch[1]) : null;
+  const canLookup = !isViewer && canAccessPage('lookup');
   const current = useMemo(() => {
     if (barangayName && canSeeBarangays) {
       return { id: 'barangay', label: `${displayBarangay(barangayName)} · Barangay Profile` };
     }
+    if (businessId && canLookup) {
+      return { id: 'business', label: `Business ${businessId}` };
+    }
     if (path === ACCOUNT_TAB.path && !isViewer) return ACCOUNT_TAB;
     return visibleNav.find((item) => item.path === path) || null;
-  }, [barangayName, canSeeBarangays, path, isViewer, visibleNav]);
+  }, [barangayName, canSeeBarangays, businessId, canLookup, path, isViewer, visibleNav]);
   const tab = current?.id;
 
   // "Data updated …" in the top bar.
@@ -261,6 +274,9 @@ export default function LguLayout() {
           {tab === ACCOUNT_TAB.id && <ChangePasswordPage />}
           {tab === 'activity' && <ActivityLogPage />}
           {tab === 'barangay' && <BarangayProfilePage key={barangayName} name={barangayName} />}
+          {tab === 'inspections' && !isViewer && <InspectionsPage />}
+          {tab === 'lookup' && !isViewer && <BusinessLookupPage />}
+          {tab === 'business' && <BusinessLookupPage key={businessId} businessId={businessId} />}
         </main>
       </div>
     </div>

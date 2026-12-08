@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import { ArrowLeft, Map as MapIcon } from "lucide-react";
 import {
   LineChart,
@@ -14,13 +14,15 @@ import {
 
 import { useApp } from "../../context/AppContext";
 import { useTheme } from "../../context/ThemeContext";
-import { usePredictions, yearsOf } from "../../data/api";
+import { usePredictions, useApiData, yearsOf } from "../../data/api";
+import TargetProgress, { targetScope, findTarget } from "../../components/ui/TargetProgress";
 import { usePeriod, matchesPeriod, periodLabel } from "../../hooks/usePeriod";
 import { normalizeBarangay, displayBarangay } from "../../utils/barangay";
 import { formatPeso, formatPesoCompact, formatPercent, formatCount } from "../../utils/format";
 import StatCard from "../../components/ui/StatCard";
 import PeriodFilter from "../../components/ui/PeriodFilter";
 import DataTable from "../../components/ui/DataTable";
+import CollapsibleCard from "../../components/ui/CollapsibleCard";
 import { SkeletonPage } from "../../components/ui/Skeleton";
 import { InlineAlert } from "../../components/ui/Feedback";
 
@@ -72,6 +74,14 @@ export default function BarangayProfilePage({ name }) {
     [all, period.year, period.quarter]
   );
   const t = useMemo(() => totals(current), [current]);
+
+  // This barangay's yearly target, if the Head of Office set one.
+  const targetsRes = useApiData("/api/targets");
+  const target = period.year === "ALL" ? null : findTarget(targetsRes.data?.targets, period.year, targetScope(name));
+  const yearRows = useMemo(
+    () => (period.year === "ALL" ? [] : all.filter((r) => String(r.year) === String(period.year))),
+    [all, period.year]
+  );
 
   // Same period one year earlier (only when a single year is chosen).
   const previous = useMemo(() => {
@@ -178,6 +188,16 @@ export default function BarangayProfilePage({ name }) {
         </InlineAlert>
       ) : (
         <>
+          {target && (
+            <TargetProgress
+              year={period.year}
+              target={target}
+              collected={totals(yearRows).actual}
+              quarters={new Set(yearRows.map((r) => String(r.quarter).toUpperCase())).size}
+              title={`${title} Collection Target`}
+            />
+          )}
+
           <div className="grid-4" style={{ marginBottom: 20 }}>
             <StatCard
               tone="green"
@@ -211,8 +231,10 @@ export default function BarangayProfilePage({ name }) {
             />
           </div>
 
-          <div className="card" style={{ marginBottom: 20 }}>
-            <div className="section-title">Revenue Over Time</div>
+          <CollapsibleCard
+            title={`Revenue Over Time — ${title}`}
+            subtitle="Actual, forecast and tax gap for every period on record"
+          >
             <ResponsiveContainer width="100%" height={280}>
               <LineChart data={trend}>
                 <CartesianGrid strokeDasharray="3 3" stroke={grid} />
@@ -229,15 +251,21 @@ export default function BarangayProfilePage({ name }) {
                 <Line type="monotone" dataKey="Tax Gap" stroke={isDark ? "#f87171" : "#dc2626"} strokeWidth={2} dot={{ r: 3 }} />
               </LineChart>
             </ResponsiveContainer>
-          </div>
+          </CollapsibleCard>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 20, marginBottom: 20 }}>
-            <div className="card">
-              <div className="section-title">By Business Size · {label}</div>
-              <DataTable rows={bySize} rowKey="key" defaultSort={{ key: "gap", dir: "desc" }} columns={groupColumns("Size")} />
-            </div>
-            <div className="card">
-              <div className="section-title">By Business Category · {label}</div>
+          <CollapsibleCard
+            kind="table"
+            title={`By Business Size — ${label}`}
+            subtitle="Records, forecast, collections and tax gap for each business size"
+          >
+            <DataTable rows={bySize} rowKey="key" defaultSort={{ key: "gap", dir: "desc" }} columns={groupColumns("Size")} />
+          </CollapsibleCard>
+
+          <CollapsibleCard
+            kind="table"
+            title={`By Business Category — ${label}`}
+            subtitle={`${byCategory.length} categories, largest tax gap first`}
+          >
               <DataTable
                 rows={byCategory}
                 rowKey="key"
@@ -246,15 +274,14 @@ export default function BarangayProfilePage({ name }) {
                 searchPlaceholder="Search category…"
                 columns={groupColumns("Category")}
               />
-            </div>
-          </div>
+          </CollapsibleCard>
 
           {!isViewer && (
-            <div className="card">
-              <div className="section-title">Largest Tax Gaps · {label}</div>
-              <div style={{ fontSize: 12.5, color: "var(--tp-muted)", marginTop: -8, marginBottom: 12 }}>
-                Up to 50 business records with the biggest shortfall, for follow-up.
-              </div>
+            <CollapsibleCard
+              kind="list"
+              title={`Largest Tax Gaps — ${label}`}
+              subtitle={`${topGaps.length} business record${topGaps.length === 1 ? "" : "s"} with the biggest shortfall, for follow-up (staff only)`}
+            >
               <DataTable
                 rows={topGaps}
                 rowKey={(r) => `${r.business_id}-${r.year}-${r.quarter}`}
@@ -263,7 +290,17 @@ export default function BarangayProfilePage({ name }) {
                 defaultSort={{ key: "actual_tax_gap", dir: "desc" }}
                 emptyText="No business in this barangay has a tax gap for this period."
                 columns={[
-                  { key: "business_id", label: "Business ID", bold: true },
+                  {
+                    key: "business_id",
+                    label: "Business ID",
+                    bold: true,
+                    render: (r) =>
+                      canAccessPage("lookup") ? (
+                        <Link to={{ pathname: `/business/${encodeURIComponent(r.business_id)}`, search: location.search }}>{r.business_id}</Link>
+                      ) : (
+                        r.business_id
+                      ),
+                  },
                   { key: "business_category", label: "Category" },
                   { key: "business_size", label: "Size" },
                   { key: "period", label: "Period", sortValue: (r) => `${r.year}-${r.quarter}`, render: (r) => `${r.quarter} ${r.year}` },
@@ -272,7 +309,7 @@ export default function BarangayProfilePage({ name }) {
                   { key: "actual_tax_gap", label: "Tax Gap", num: true, sortValue: (r) => num(r.actual_tax_gap), render: (r) => formatPeso(r.actual_tax_gap), style: () => ({ color: "var(--tp-danger-text)", fontWeight: 600 }) },
                 ]}
               />
-            </div>
+            </CollapsibleCard>
           )}
         </>
       )}

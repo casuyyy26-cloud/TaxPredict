@@ -18,7 +18,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
     email: "",
     password: "",
     confirmPassword: "",
-    pages: ["analytics", "districts", "heatmap", "reports", "about"],
+    pages: ["analytics", "districts", "heatmap", "reports", "inspections", "lookup", "about"],
   });
   const [users, setUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
@@ -111,7 +111,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
         email: "",
         password: "",
         confirmPassword: "",
-        pages: ["analytics", "districts", "heatmap", "reports", "about"],
+        pages: ["analytics", "districts", "heatmap", "reports", "inspections", "lookup", "about"],
       });
       await fetchUsers();
     } catch (err) {

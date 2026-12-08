@@ -1,9 +1,13 @@
 import { useState, useMemo } from "react";
-import { ChevronDown } from "lucide-react";
-import { usePredictions, useBusinesses, yearsOf } from "../../data/api";
+import { usePredictions, useBusinesses, useApiData, yearsOf } from "../../data/api";
+import { useApp } from "../../context/AppContext";
+import TargetProgress, { CITY_SCOPE, targetScope, findTarget } from "../../components/ui/TargetProgress";
+import NeedsAttention from "./NeedsAttention";
+import TargetEditorModal from "./TargetEditorModal";
 import { usePeriod } from "../../hooks/usePeriod";
 import PeriodFilter from "../../components/ui/PeriodFilter";
 import DataTable from "../../components/ui/DataTable";
+import ChartDropdownCard from "../../components/ui/CollapsibleCard";
 import { useOpenBarangay } from "../../hooks/useOpenBarangay";
 import { displayBarangay } from "../../utils/barangay";
 import { useTheme } from "../../context/ThemeContext";
@@ -132,116 +136,12 @@ function CustomPieTooltip({ active, payload, year, quarter, isDark }) {
   );
 }
 
-function ChartDropdownCard({ title, subtitle, defaultOpen = false, children }) {
-  const [open, setOpen] = useState(defaultOpen);
-  const [hovered, setHovered] = useState(false);
-  const { isDark } = useTheme();
-
-  return (
-    <div
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        background: "var(--tp-surface)",
-        border: `1px solid ${
-          hovered
-            ? isDark
-              ? "#5865f2"
-              : "#60a5fa"
-            : isDark
-            ? "#3f4147"
-            : "#e2e8f0"
-        }`,
-        borderRadius: 12,
-        marginBottom: 16,
-        overflow: "hidden",
-        transition: "border-color 0.18s ease, box-shadow 0.18s ease",
-        boxShadow: hovered
-          ? isDark
-            ? "0 4px 14px rgba(0, 0, 0, 0.28)"
-            : "0 4px 14px rgba(37, 99, 235, 0.08)"
-          : "none",
-      }}
-    >
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-expanded={open}
-        style={{
-          width: "100%",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          padding: "16px 20px",
-          background: "transparent",
-          border: "none",
-          cursor: "pointer",
-          textAlign: "left",
-        }}
-      >
-        <div>
-          <div
-            style={{
-              fontSize: 15,
-              fontWeight: 700,
-              color: "var(--tp-text)",
-            }}
-          >
-            {title}
-          </div>
-          {subtitle && (
-            <div
-              style={{
-                fontSize: 12.5,
-                color: "var(--tp-muted)",
-                marginTop: 2,
-                fontWeight: 500,
-              }}
-            >
-              {subtitle}
-            </div>
-          )}
-        </div>
-
-        <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            fontSize: 12,
-            fontWeight: 600,
-            color: "var(--tp-muted)",
-            flexShrink: 0,
-          }}
-        >
-          <span>{open ? "Hide chart" : "Show chart"}</span>
-          <ChevronDown
-            size={18}
-            style={{
-              transform: open ? "rotate(180deg)" : "rotate(0deg)",
-              transition: "transform 0.2s ease",
-            }}
-          />
-        </div>
-      </button>
-
-      {open && (
-        <div
-          style={{
-            padding: "16px 20px 20px",
-            borderTop: "1px solid var(--tp-border-subtle)",
-          }}
-        >
-          {children}
-        </div>
-      )}
-    </div>
-  );
-}
 
 export default function AnalyticsPage() {
   const { isDark } = useTheme();
+  const { isHeadOfOffice } = useApp();
+  const targetsRes = useApiData("/api/targets");
+  const [editingTargets, setEditingTargets] = useState(false);
 
   // Shared with the other pages: downloaded once, filters kept in the address.
   const predictionsRes = usePredictions();
@@ -407,6 +307,32 @@ export default function AnalyticsPage() {
       gap: sum("actual_tax_gap"),
     };
   }, [predictions, year, quarter]);
+
+  // Yearly collection target: progress uses the whole year, whatever quarter is shown.
+  const yearCollected = useMemo(
+    () => yearPredictions.reduce((t, p) => t + toNumber(p.actual_collected), 0),
+    [yearPredictions]
+  );
+  const quartersOnRecord = useMemo(
+    () => new Set(yearPredictions.map((p) => String(p.quarter).toUpperCase())).size,
+    [yearPredictions]
+  );
+  const targets = targetsRes.data?.targets;
+  const cityTarget = findTarget(targets, year, CITY_SCOPE);
+  const targetBarangays = useMemo(
+    () => [...new Set(predictions.map((p) => p.barangay).filter(Boolean))],
+    [predictions]
+  );
+  const lastYearCollected = useMemo(() => {
+    const out = { [CITY_SCOPE]: 0 };
+    predictions.forEach((p) => {
+      if (Number(p.year) !== Number(year) - 1) return;
+      const k = targetScope(p.barangay);
+      out[k] = (out[k] || 0) + toNumber(p.actual_collected);
+      out[CITY_SCOPE] += toNumber(p.actual_collected);
+    });
+    return out;
+  }, [predictions, year]);
 
   const changeFrom = (now, before) =>
     previous.hasData && before > 0 ? ((now - before) / before) * 100 : null;
@@ -574,6 +500,18 @@ export default function AnalyticsPage() {
         <SkeletonPage cards={4} rows={6} />
       ) : (
         <>
+          {year && (
+            <TargetProgress
+              year={year}
+              target={cityTarget}
+              collected={yearCollected}
+              quarters={quartersOnRecord}
+              title="City Collection Target"
+              onEdit={isHeadOfOffice ? () => setEditingTargets(true) : undefined}
+              editLabel={cityTarget ? "Edit targets" : "Set target"}
+            />
+          )}
+
           {/* METRIC CARDS: click any card for a breakdown */}
           <div className="grid-4" style={{ marginBottom: 24 }}>
             <StatCard
@@ -796,6 +734,8 @@ export default function AnalyticsPage() {
               )}
             />
           </div>
+
+          {year && <NeedsAttention predictions={predictions} year={year} quarter={quarter} />}
 
           {/* =================================================================
               YEARLY SUMMARY VIEW ("All") — COLLAPSIBLE DROPDOWN CHARTS
@@ -1305,6 +1245,17 @@ export default function AnalyticsPage() {
             </ChartDropdownCard>
           )}
         </>
+      )}
+      {isHeadOfOffice && year && (
+        <TargetEditorModal
+          open={editingTargets}
+          onClose={() => setEditingTargets(false)}
+          year={year}
+          targets={targets}
+          barangays={targetBarangays}
+          lastYear={lastYearCollected}
+          onSaved={targetsRes.reload}
+        />
       )}
     </div>
   );

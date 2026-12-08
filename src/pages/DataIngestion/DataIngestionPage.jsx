@@ -14,16 +14,11 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { useTheme } from "../../context/ThemeContext";
-import { authHeaders } from "../../context/AppContext";
+import { API_URL, authHeaders } from "../../context/AppContext";
 import { invalidateData } from "../../data/api";
 import { InlineAlert } from "../../components/ui/Feedback";
+import UploadHistory from "./UploadHistory";
 
-const API_URL =
-  (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) ||
-  process.env.REACT_APP_API_URL ||
-  (typeof window !== "undefined" && window.location.hostname !== "localhost"
-    ? ""
-    : "http://localhost:5000");
 
 const SIZE_COLORS = {
   MICRO: "#2563eb",
@@ -367,6 +362,7 @@ export default function DataIngestionPage({ onVisualize }) {
   };
 
   return (
+    <>
     <div className="card di-panel">
       <div
         className="di-title"
@@ -910,6 +906,8 @@ export default function DataIngestionPage({ onVisualize }) {
         </>
       )}
     </div>
+    <UploadHistory />
+    </>
   );
 }
 

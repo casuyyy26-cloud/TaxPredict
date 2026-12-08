@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useFeedback } from '../components/ui/Feedback';
+import Modal from '../components/ui/Modal';
 
 export const API_URL =
   import.meta.env.VITE_API_URL ||
@@ -11,6 +12,8 @@ export const PAGE_DEFINITIONS = [
   { id: 'ingestion', label: 'Data Ingestion & Prep',        viewerAllowed: false, personnelAssignable: true },
   { id: 'heatmap',   label: 'Cabuyao Heatmap',              viewerAllowed: true,  personnelAssignable: true },
   { id: 'reports',   label: 'Reports & Export',             viewerAllowed: false, personnelAssignable: true },
+  { id: 'inspections', label: 'Field Inspections',          viewerAllowed: false, personnelAssignable: true },
+  { id: 'lookup',    label: 'Business Lookup',              viewerAllowed: false, personnelAssignable: true },
   { id: 'personnel', label: 'Manage Personnel',             viewerAllowed: false, personnelAssignable: false },
   { id: 'activity',  label: 'Activity Log',                 viewerAllowed: false, personnelAssignable: false },
   { id: 'about',     label: 'About Us',                     viewerAllowed: true,  personnelAssignable: true },
@@ -99,16 +102,42 @@ export function AppProvider({ children }) {
   const isHeadOfOffice = role === 'head_of_office';
   const isPersonnel = role === 'personnel';
 
-  // Sign out automatically when the token expires.
+  // Sign out automatically when the token expires, with a warning two
+  // minutes before so the user can stay signed in.
+  const [expiryWarning, setExpiryWarning] = useState(false);
+  const [renewing, setRenewing] = useState(false);
   useEffect(() => {
+    setExpiryWarning(false);
     if (!currentUser?.expiresAt) return undefined;
     const ms = currentUser.expiresAt - Date.now();
+    const warnTimer = setTimeout(() => setExpiryWarning(true), Math.max(ms - 2 * 60 * 1000, 0));
     const timer = setTimeout(() => {
+      setExpiryWarning(false);
       persistUser(null);
       setScreen('login');
+      toast.info('You were signed out because your session expired.');
     }, Math.max(ms, 0));
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(warnTimer);
+      clearTimeout(timer);
+    };
   }, [currentUser?.expiresAt]);
+
+  async function staySignedIn() {
+    setRenewing(true);
+    try {
+      const res = await fetch(`${API_URL}/api/session/refresh`, { method: 'POST', headers: getAuthHeaders() });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.token) throw new Error(data.message || 'Could not renew the session.');
+      replaceToken(data);
+      setExpiryWarning(false);
+      toast.success('You will stay signed in.');
+    } catch (err) {
+      toast.error(`${err.message} Please sign in again.`);
+    } finally {
+      setRenewing(false);
+    }
+  }
 
   // The server ends a session early when the account is deleted, its role
   // changes, or its password is changed or reset. Any API call then answers
@@ -178,7 +207,7 @@ export function AppProvider({ children }) {
         ? ALL_PAGE_IDS
         : Array.isArray(userPayload.allowed_pages) && userPayload.allowed_pages.length > 0
         ? userPayload.allowed_pages
-        : ['analytics', 'districts', 'heatmap', 'reports', 'about'];
+        : ['analytics', 'districts', 'heatmap', 'reports', 'inspections', 'lookup', 'about'];
 
     const sessionUser = {
       id: userPayload.id ?? null,
@@ -284,6 +313,27 @@ export function AppProvider({ children }) {
       }}
     >
       {children}
+      <Modal
+        open={expiryWarning && Boolean(currentUser)}
+        onClose={() => setExpiryWarning(false)}
+        title="Your session is about to end"
+        subtitle="For security, sessions end after 12 hours."
+        size="sm"
+        footer={
+          <>
+            <button type="button" onClick={() => { setExpiryWarning(false); logout(); }}>
+              Sign out now
+            </button>
+            <button type="button" className="btn-primary" onClick={staySignedIn} disabled={renewing}>
+              {renewing ? 'Renewing…' : 'Stay signed in'}
+            </button>
+          </>
+        }
+      >
+        <p style={{ margin: 0, fontSize: 13.5, color: 'var(--tp-text-2)' }}>
+          You will be signed out in about two minutes. Choose <strong>Stay signed in</strong> to keep working.
+        </p>
+      </Modal>
     </AppContext.Provider>
   );
 }
