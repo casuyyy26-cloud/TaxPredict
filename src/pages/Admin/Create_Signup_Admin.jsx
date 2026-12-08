@@ -1,16 +1,15 @@
 import { useState, useEffect } from "react";
-import { UserPlus, Trash2, Shield, CheckSquare, KeyRound } from "lucide-react";
+import { UserPlus, Trash2, Shield, CheckSquare, KeyRound, Search } from "lucide-react";
 import { useApp, API_URL, PAGE_DEFINITIONS } from "../../context/AppContext";
-import { useTheme } from "../../context/ThemeContext";
 import { useFeedback, InlineAlert } from "../../components/ui/Feedback";
 import { SkeletonTable } from "../../components/ui/Skeleton";
 import "../../index.css";
 
 const ASSIGNABLE_PAGES = PAGE_DEFINITIONS.filter((p) => p.personnelAssignable);
+const PAGE_LABELS = Object.fromEntries(PAGE_DEFINITIONS.map((p) => [p.id, p.label]));
 
 export default function Create_Signup_Admin({ embedded = false }) {
   const { isHeadOfOffice, getAuthHeaders, setScreen } = useApp();
-  const { isDark } = useTheme();
   const { toast, confirm } = useFeedback();
 
   const [form, setForm] = useState({
@@ -31,6 +30,9 @@ export default function Create_Signup_Admin({ embedded = false }) {
   const [resetFor, setResetFor] = useState(null);
   const [resetForm, setResetForm] = useState({ password: "", confirm: "" });
   const [resetting, setResetting] = useState(false);
+  const [userQuery, setUserQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState("ALL");
+  const [userSort, setUserSort] = useState("az");
 
   const fetchUsers = async () => {
     setLoadingUsers(true);
@@ -187,12 +189,29 @@ export default function Create_Signup_Admin({ embedded = false }) {
     padding: 24,
   };
 
-  const headingColor = isDark ? "#f2f3f5" : "#0f172a";
-  const mutedColor = isDark ? "#b5bac1" : "#64748b";
-  const labelColor = isDark ? "#dbdee1" : undefined;
-  const accentColor = isDark ? "#949cf7" : "#2563eb";
-  const subSurfaceBg = isDark ? "#2b2d31" : "#f8fafc";
-  const borderColor = isDark ? "#3f4147" : "#e2e8f0";
+  const headingColor = "var(--tp-text)";
+  const mutedColor = "var(--tp-muted)";
+  const labelColor = undefined;
+  const accentColor = "var(--tp-accent-text)";
+  const subSurfaceBg = "var(--tp-surface-2)";
+  const borderColor = "var(--tp-border)";
+
+  // Search, role filter and sort for the accounts list.
+  const q = userQuery.trim().toLowerCase();
+  const shownUsers = users
+    .filter((u) => roleFilter === "ALL" || u.role === roleFilter)
+    .filter(
+      (u) =>
+        !q ||
+        [u.full_name, u.username, u.email, u.position].some((v) => String(v || "").toLowerCase().includes(q))
+    )
+    .sort((a, b) =>
+      userSort === "role"
+        ? (a.role === "head_of_office" ? 0 : 1) - (b.role === "head_of_office" ? 0 : 1) ||
+          String(a.full_name || a.username).localeCompare(String(b.full_name || b.username))
+        : String(a.full_name || a.username).localeCompare(String(b.full_name || b.username)) *
+          (userSort === "za" ? -1 : 1)
+    );
 
   if (embedded && !isHeadOfOffice) {
     return (
@@ -295,7 +314,6 @@ export default function Create_Signup_Admin({ embedded = false }) {
             justifyContent: "center",
             padding: 11,
             marginTop: 8,
-            ...(isDark ? { background: "#5865f2", borderColor: "#5865f2" } : {}),
           }}
         >
           {loading ? "Creating account..." : "Create Personnel Account"}
@@ -311,7 +329,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
               padding: 9,
               borderRadius: 8,
               border: "1px solid var(--tp-border-input)",
-              background: isDark ? "#2b2d31" : "#fff",
+              background: "var(--tp-control)",
               color: "var(--tp-text-2)",
               fontSize: 12.5,
               cursor: "pointer",
@@ -340,15 +358,42 @@ export default function Create_Signup_Admin({ embedded = false }) {
           Active Head of Office and Personnel accounts registered in Supabase.
         </p>
 
+        {!loadingUsers && users.length > 0 && (
+          <div className="tp-table-toolbar">
+            <label className="tp-search">
+              <Search size={14} aria-hidden="true" />
+              <input
+                type="search"
+                value={userQuery}
+                onChange={(e) => setUserQuery(e.target.value)}
+                placeholder="Search name, username or email…"
+                aria-label="Search accounts"
+              />
+            </label>
+            <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} style={{ width: "auto" }} aria-label="Filter by role">
+              <option value="ALL">All roles ({users.length})</option>
+              <option value="head_of_office">Head of Office</option>
+              <option value="personnel">Personnel</option>
+            </select>
+            <select value={userSort} onChange={(e) => setUserSort(e.target.value)} style={{ width: "auto" }} aria-label="Sort accounts">
+              <option value="az">Name A–Z</option>
+              <option value="za">Name Z–A</option>
+              <option value="role">Role</option>
+            </select>
+          </div>
+        )}
+
         {loadingUsers ? (
           <SkeletonTable rows={4} />
+        ) : users.length > 0 && shownUsers.length === 0 ? (
+          <div style={{ fontSize: 13, color: mutedColor, padding: "20px 0" }}>No account matches your search.</div>
         ) : users.length === 0 ? (
           <div style={{ fontSize: 13, color: mutedColor, padding: "20px 0" }}>
             No office user records found.
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            {users.map((u) => {
+            {shownUsers.map((u) => {
               const isHead = u.role === "head_of_office";
               return (
                 <div
@@ -379,15 +424,11 @@ export default function Create_Signup_Admin({ embedded = false }) {
                           fontWeight: 600,
                           padding: "2px 8px",
                           borderRadius: 999,
-                          background: isHead
-                            ? "var(--tp-accent-soft)"
-                            : isDark
-                            ? "#383a40"
-                            : "#e2e8f0",
+                          background: isHead ? "var(--tp-accent-soft)" : "var(--tp-control)",
                           color: isHead
                             ? "var(--tp-accent-text)"
                             : "var(--tp-text-2)",
-                          border: isDark && !isHead ? "1px solid #3f4147" : "none",
+                          border: isHead ? "1px solid var(--tp-accent-border)" : "1px solid var(--tp-border)",
                         }}
                       >
                         {isHead ? "Head of Office" : "Personnel"}
@@ -409,7 +450,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
                             color: "var(--tp-text-2)",
                           }}
                         >
-                          {pid}
+                          {PAGE_LABELS[pid] || pid}
                         </span>
                       ))}
                     </div>
@@ -425,7 +466,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
                           border: "1px solid var(--tp-border-strong)",
                           background: resetFor === u.id
                             ? "var(--tp-accent-soft)"
-                            : isDark ? "#383a40" : "#fff",
+                            : "var(--tp-control)",
                           color: "var(--tp-text-2)",
                           borderRadius: 7,
                           padding: "6px 9px",
@@ -496,8 +537,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
                       onClick={() => handleResetPassword(u)}
                       style={{
                         fontSize: 12,
-                        ...(isDark ? { background: "#5865f2", borderColor: "#5865f2" } : {}),
-                      }}
+                                  }}
                     >
                       {resetting ? "Saving..." : "Save"}
                     </button>
@@ -506,9 +546,6 @@ export default function Create_Signup_Admin({ embedded = false }) {
                       onClick={() => setResetFor(null)}
                       style={{
                         fontSize: 12,
-                        background: isDark ? "#383a40" : undefined,
-                        color: isDark ? "#f2f3f5" : undefined,
-                        borderColor: isDark ? "#4e5058" : undefined,
                       }}
                     >
                       Cancel

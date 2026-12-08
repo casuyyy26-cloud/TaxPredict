@@ -2,19 +2,18 @@ import React, { useEffect, useMemo, useRef, useState, useCallback } from "react"
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useTheme } from "../../context/ThemeContext";
-import { authHeaders } from "../../context/AppContext";
+import { useSearchParams } from "react-router-dom";
+import { usePredictions, yearsOf } from "../../data/api";
+import { usePeriod, matchesPeriod, periodLabel } from "../../hooks/usePeriod";
+import { useOpenBarangay } from "../../hooks/useOpenBarangay";
+import PeriodFilter from "../../components/ui/PeriodFilter";
+import DataTable from "../../components/ui/DataTable";
+import { SkeletonCards } from "../../components/ui/Skeleton";
+import { InlineAlert } from "../../components/ui/Feedback";
 import StatCard from "../../components/ui/StatCard";
 import { formatPeso, formatPesoCompact, formatCount } from "../../utils/format";
 
 import cabuyaoGeojson from "./cabuyao-barangays.geojson.json";
-
-const PROD_API_URL = "https://tax-predict.vercel.app";
-const API_URL =
-  (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) ||
-  process.env.REACT_APP_API_URL ||
-  (typeof window !== "undefined" && window.location.hostname !== "localhost"
-    ? ""
-    : "http://localhost:5000");
 
 const COLORS = {
   none: {
@@ -294,9 +293,21 @@ function buildCabuyaoInverseMask(featureCollection) {
 export default function CabuyaoheatmapPage() {
   const { isDark } = useTheme();
 
-  const [predictions, setPredictions] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  // Shared prediction data, narrowed to the year/quarter chosen in the filter.
+  const predictionsRes = usePredictions();
+  const period = usePeriod();
+  const openBarangay = useOpenBarangay();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const allPredictions = predictionsRes.rows;
+  const years = useMemo(() => yearsOf(allPredictions), [allPredictions]);
+  const predictions = useMemo(
+    () => allPredictions.filter((r) => matchesPeriod(r, period.year, period.quarter)),
+    [allPredictions, period.year, period.quarter]
+  );
+  const loading = predictionsRes.loading;
+  const error = predictionsRes.error
+    ? `Prediction data could not be loaded (${predictionsRes.error}). The map shows the barangays without prediction values.`
+    : "";
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [viewMode, setViewMode] = useState("terrain");
   const [terrainExaggeration, setTerrainExaggeration] = useState(DEFAULT_TERRAIN_EXAGGERATION);
@@ -323,61 +334,6 @@ export default function CabuyaoheatmapPage() {
     exaggerationRef.current = terrainExaggeration;
   }, [terrainExaggeration]);
 
-  useEffect(() => {
-    let mounted = true;
-
-    async function fetchFromBase(baseUrl) {
-      const response = await fetch(`${baseUrl}/api/predictions?limit=10000`, {
-        headers: authHeaders(),
-      });
-      if (!response.ok) {
-        throw new Error(`Prediction API returned ${response.status}`);
-      }
-      const result = await response.json();
-      return Array.isArray(result)
-        ? result
-        : result?.predictions || result?.rows || result?.data || [];
-    }
-
-    async function loadPredictions() {
-      try {
-        setLoading(true);
-        setError("");
-
-        let rows = [];
-        try {
-          rows = await fetchFromBase(API_URL);
-        } catch (localErr) {
-          if (API_URL.includes("localhost")) {
-            rows = await fetchFromBase(PROD_API_URL);
-          } else {
-            throw localErr;
-          }
-        }
-
-        if (mounted) {
-          setPredictions(Array.isArray(rows) ? rows : []);
-        }
-      } catch (err) {
-        console.error("Prediction loading error:", err);
-        if (mounted) {
-          setPredictions([]);
-          setError(
-            "Prediction data could not be loaded. Showing the Cabuyao map without prediction values."
-          );
-        }
-      } finally {
-        if (mounted) {
-          setLoading(false);
-        }
-      }
-    }
-
-    loadPredictions();
-    return () => {
-      mounted = false;
-    };
-  }, []);
 
   const barangayLookup = useMemo(() => {
     const grouped = {};
@@ -1099,6 +1055,24 @@ export default function CabuyaoheatmapPage() {
     }
   };
 
+  // "Show on map" from a barangay profile arrives as ?focus=<name>.
+  const focusName = searchParams.get("focus");
+  useEffect(() => {
+    if (!focusName || !mapReady) return;
+    const item = barangays.find((b) => b.key === normalizeName(focusName));
+    if (item && selectedKey !== item.key) handleFocusBarangay(item);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("focus");
+        return next;
+      },
+      { replace: true }
+    );
+  }, [focusName, mapReady, barangays]);
+
+  const selectedItem = selectedKey ? barangays.find((b) => b.key === selectedKey) : null;
+
   const panelBg = isDark ? "#383a40" : "#ffffff";
   const panelBorder = isDark ? "#3f4147" : "#e2e8f0";
   const headingColor = isDark ? "#f2f3f5" : "#0f172a";
@@ -1106,6 +1080,17 @@ export default function CabuyaoheatmapPage() {
 
   return (
     <div>
+      <PeriodFilter
+        years={years}
+        year={period.year}
+        quarter={period.quarter}
+        onYear={period.setYear}
+        onQuarter={period.setQuarter}
+        disabled={loading}
+      >
+        Map and figures for <strong style={{ color: "var(--tp-text)" }}>{periodLabel(period.year, period.quarter)}</strong>
+      </PeriodFilter>
+
       {/* SECTION 1: KEY PERFORMANCE STATISTICS OVERVIEW (PASTEL PALETTE) */}
       <div
         style={{
@@ -1137,6 +1122,9 @@ export default function CabuyaoheatmapPage() {
           </div>
         </div>
 
+        {loading ? (
+          <SkeletonCards count={6} />
+        ) : (
         <div
           style={{
             display: "grid",
@@ -1154,6 +1142,7 @@ export default function CabuyaoheatmapPage() {
             modalSize="md"
             details={() => (
               <BarangayTable
+                onOpen={openBarangay}
                 rows={[...barangays].sort((a, b) => a.name.localeCompare(b.name))}
                 columns={["status", "records"]}
               />
@@ -1169,6 +1158,7 @@ export default function CabuyaoheatmapPage() {
             detailsSubtitle="Largest gap first"
             details={() => (
               <BarangayTable
+                onOpen={openBarangay}
                 rows={barangays.filter((b) => b.status !== "noData").sort((a, b) => b.actualGap - a.actualGap)}
                 columns={["gap", "gapShare", "status"]}
                 totalGap={summary.totalTaxGap}
@@ -1190,7 +1180,7 @@ export default function CabuyaoheatmapPage() {
                   No barangay currently has a tax gap above ₱2,000,000.
                 </div>
               ) : (
-                <BarangayTable rows={rows} columns={["gap", "performance"]} />
+                <BarangayTable rows={rows} columns={["gap", "performance"]} onOpen={openBarangay} />
               );
             }}
           />
@@ -1204,6 +1194,7 @@ export default function CabuyaoheatmapPage() {
             modalSize="md"
             details={() => (
               <BarangayTable
+                onOpen={openBarangay}
                 rows={barangays
                   .filter((b) => b.performance !== null && b.performance !== undefined)
                   .sort((a, b) => a.performance - b.performance)}
@@ -1221,6 +1212,7 @@ export default function CabuyaoheatmapPage() {
             detailsSubtitle="ML forecast compared with actual collections, by barangay"
             details={() => (
               <BarangayTable
+                onOpen={openBarangay}
                 rows={barangays.filter((b) => b.status !== "noData").sort((a, b) => b.forecastedRevenue - a.forecastedRevenue)}
                 columns={["forecast", "collected", "rate"]}
               />
@@ -1236,6 +1228,7 @@ export default function CabuyaoheatmapPage() {
             detailsSubtitle="Largest collections first"
             details={() => (
               <BarangayTable
+                onOpen={openBarangay}
                 rows={barangays.filter((b) => b.status !== "noData").sort((a, b) => b.actualCollected - a.actualCollected)}
                 columns={["collected", "collectedShare", "rate"]}
                 totalCollected={summary.actualCollected}
@@ -1243,6 +1236,7 @@ export default function CabuyaoheatmapPage() {
             )}
           />
         </div>
+        )}
       </div>
 
       {/* SECTION 2        </div>
@@ -1288,45 +1282,27 @@ export default function CabuyaoheatmapPage() {
                 fontWeight: 500,
               }}
             >
-              Interactive 2D &amp; 3D heatmap (right-drag or Ctrl+drag to tilt/rotate) alongside granular barangay predictions.
+              Click a barangay on the map or in the list to zoom to it and open its profile. Right-drag or Ctrl+drag to tilt and rotate.
             </p>
           </div>
 
           <Legend isDark={isDark} />
         </div>
 
-        {loading && (
-          <div
-            style={{
-              padding: "12px 24px",
-              background: isDark ? "#283347" : "#eff6ff",
-              color: isDark ? "#93c5fd" : "#1d4ed8",
-              fontSize: 13.5,
-              fontWeight: 600,
-              borderBottom: `1px solid ${panelBorder}`,
-            }}
-          >
-            Loading prediction data...
-          </div>
-        )}
-
         {error && (
-          <div
-            style={{
-              padding: "12px 24px",
-              background: "var(--tp-warning-soft)",
-              color: "var(--tp-warning-text)",
-              fontSize: 13.5,
-              fontWeight: 600,
-              borderBottom: `1px solid ${panelBorder}`,
-            }}
-          >
-            {error}
+          <div style={{ padding: "12px 24px 0" }}>
+            <InlineAlert type="error">
+              {error}{" "}
+              <button type="button" onClick={predictionsRes.reload} style={{ marginLeft: 6, padding: "2px 10px", fontSize: 12 }}>
+                Try again
+              </button>
+            </InlineAlert>
           </div>
         )}
 
         {/* SPLIT BODY: LEFT MAP | RIGHT BARANGAY BREAKDOWN TABLE */}
         <div
+          className="stack-on-narrow"
           style={{
             display: "grid",
             gridTemplateColumns: "minmax(420px, 50%) 1fr",
@@ -1509,6 +1485,23 @@ export default function CabuyaoheatmapPage() {
               </select>
             </div>
 
+            {selectedItem && (
+              <div className="map-selected">
+                <div>
+                  <div className="map-selected-name">{selectedItem.name}</div>
+                  <div className="map-selected-sub">
+                    Gap {formatPeso(selectedItem.actualGap)} · Collected {formatPeso(selectedItem.actualCollected)}
+                    {selectedItem.performance !== null && selectedItem.performance !== undefined
+                      ? ` · ${Math.round(selectedItem.performance)}% performance`
+                      : ""}
+                  </div>
+                </div>
+                <button type="button" className="btn-primary" onClick={() => openBarangay(selectedItem.name)}>
+                  View full profile
+                </button>
+              </div>
+            )}
+
             <div style={{ overflowX: "auto", flex: 1 }}>
               <table
                 style={{
@@ -1634,81 +1627,58 @@ const STATUS_BADGE = {
   noData: { cls: "badge-gray", label: "No Data" },
 };
 
-function BarangayTable({ rows, columns, totalGap = 0, totalCollected = 0 }) {
-  const HEAD = {
-    status: { label: "Status", align: "center" },
-    records: { label: "Records", num: true },
-    gap: { label: "Tax Gap", num: true },
-    gapShare: { label: "Share of Gap", num: true },
-    performance: { label: "Performance", num: true },
-    forecast: { label: "Forecast", num: true },
-    collected: { label: "Collected", num: true },
-    collectedShare: { label: "Share", num: true },
-    rate: { label: "Collection Rate", num: true },
-  };
-
-  const cell = (col, b) => {
-    switch (col) {
-      case "status": {
-        const s = STATUS_BADGE[b.status] || STATUS_BADGE.noData;
-        return <span className={`badge ${s.cls}`}>{s.label}</span>;
-      }
-      case "records":
-        return formatCount(b.recordCount);
-      case "gap":
-        return formatPeso(b.actualGap);
-      case "gapShare":
-        return totalGap > 0 ? `${((b.actualGap / totalGap) * 100).toFixed(1)}%` : "—";
-      case "performance":
-        return b.performance !== null && b.performance !== undefined ? `${Math.round(b.performance)}%` : "—";
-      case "forecast":
-        return formatPeso(b.forecastedRevenue);
-      case "collected":
-        return formatPeso(b.actualCollected);
-      case "collectedShare":
-        return totalCollected > 0 ? `${((b.actualCollected / totalCollected) * 100).toFixed(1)}%` : "—";
-      case "rate":
-        return b.forecastedRevenue > 0
-          ? `${((b.actualCollected / b.forecastedRevenue) * 100).toFixed(1)}%`
-          : "—";
-      default:
-        return "";
-    }
+function BarangayTable({ rows, columns, totalGap = 0, totalCollected = 0, onOpen }) {
+  const rateOf = (b) => (b.forecastedRevenue > 0 ? (b.actualCollected / b.forecastedRevenue) * 100 : null);
+  const DEFS = {
+    status: {
+      label: "Status",
+      align: "center",
+      sortValue: (b) => ["high", "gap", "none", "noData"].indexOf(b.status),
+      render: (b) => {
+        const st = STATUS_BADGE[b.status] || STATUS_BADGE.noData;
+        return <span className={`badge ${st.cls}`}>{st.label}</span>;
+      },
+    },
+    records: { label: "Records", num: true, sortValue: (b) => b.recordCount, render: (b) => formatCount(b.recordCount) },
+    gap: { label: "Tax Gap", num: true, sortValue: (b) => b.actualGap, render: (b) => formatPeso(b.actualGap) },
+    gapShare: {
+      label: "Share of Gap",
+      num: true,
+      sortValue: (b) => b.actualGap,
+      render: (b) => (totalGap > 0 ? `${((b.actualGap / totalGap) * 100).toFixed(1)}%` : "—"),
+    },
+    performance: {
+      label: "Performance",
+      num: true,
+      sortValue: (b) => b.performance,
+      render: (b) => (b.performance !== null && b.performance !== undefined ? `${Math.round(b.performance)}%` : "—"),
+    },
+    forecast: { label: "Forecast", num: true, sortValue: (b) => b.forecastedRevenue, render: (b) => formatPeso(b.forecastedRevenue) },
+    collected: { label: "Collected", num: true, sortValue: (b) => b.actualCollected, render: (b) => formatPeso(b.actualCollected) },
+    collectedShare: {
+      label: "Share",
+      num: true,
+      sortValue: (b) => b.actualCollected,
+      render: (b) => (totalCollected > 0 ? `${((b.actualCollected / totalCollected) * 100).toFixed(1)}%` : "—"),
+    },
+    rate: {
+      label: "Collection Rate",
+      num: true,
+      sortValue: rateOf,
+      render: (b) => (rateOf(b) === null ? "—" : `${rateOf(b).toFixed(1)}%`),
+    },
   };
 
   return (
-    <table>
-      <thead>
-        <tr>
-          <th>Barangay</th>
-          {columns.map((c) => (
-            <th
-              key={c}
-              className={HEAD[c].num ? "tp-num" : undefined}
-              style={HEAD[c].align ? { textAlign: HEAD[c].align } : undefined}
-            >
-              {HEAD[c].label}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((b) => (
-          <tr key={b.key || b.name}>
-            <td style={{ fontWeight: 600 }}>{b.name}</td>
-            {columns.map((c) => (
-              <td
-                key={c}
-                className={HEAD[c].num ? "tp-num" : undefined}
-                style={HEAD[c].align ? { textAlign: HEAD[c].align } : undefined}
-              >
-                {cell(c, b)}
-              </td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <DataTable
+      rows={rows}
+      rowKey={(b) => b.key || b.name}
+      searchKeys={rows.length > 6 ? ["name"] : undefined}
+      searchPlaceholder="Search barangay…"
+      onRowClick={onOpen ? (b) => onOpen(b.name) : undefined}
+      rowTitle={(b) => `Open ${b.name} profile`}
+      columns={[{ key: "name", label: "Barangay", bold: true }, ...columns.map((c) => ({ key: c, ...DEFS[c] }))]}
+    />
   );
 }
 

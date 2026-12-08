@@ -1,8 +1,13 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { useApp } from "../../context/AppContext";
 import StatCard from "../../components/ui/StatCard";
 import { SkeletonPage } from "../../components/ui/Skeleton";
+import { InlineAlert } from "../../components/ui/Feedback";
+import PeriodFilter from "../../components/ui/PeriodFilter";
+import DataTable from "../../components/ui/DataTable";
+import { useApiData, useBusinesses, yearsOf } from "../../data/api";
+import { usePeriod } from "../../hooks/usePeriod";
+import { useOpenBarangay } from "../../hooks/useOpenBarangay";
 import {
   formatPesoFromMillions,
   formatPesoExactFromMillions,
@@ -60,82 +65,24 @@ function RateBar({ pct }) {
 }
 
 export default function DistrictsPage() {
-  const { getAuthHeaders } = useApp();
-  const [districts, setDistricts] = useState([]);
-  const [years, setYears] = useState([]);
-  const [year, setYear] = useState("ALL");
-  const [quarter, setQuarter] = useState("ALL");
-  const [selectedBarangay, setSelectedBarangay] = useState("ALL");
+  const { year, quarter, setYear, setQuarter } = usePeriod();
+  const openBarangay = useOpenBarangay();
   const [tableOpen, setTableOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
 
-  const API_URL =
-    import.meta.env.VITE_API_URL ||
-    (import.meta.env.DEV ? "http://localhost:5000" : "");
+  const businesses = useBusinesses();
+  const years = yearsOf(businesses.rows);
 
-  // ============================================================
-  // FETCH AVAILABLE YEARS
-  // ============================================================
-  const fetchYears = async () => {
-    try {
-      const res = await fetch(`${API_URL}/api/businesses`, {
-        headers: getAuthHeaders(),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const uniqueYears = [
-        ...new Set(
-          (data.rows || [])
-            .map((r) => Number(r.year))
-            .filter((y) => Number.isFinite(y))
-        ),
-      ].sort((a, b) => b - a);
-      setYears(uniqueYears);
-    } catch (err) {
-      console.error("Year fetch error:", err);
-      setYears([]);
-    }
-  };
+  const params = new URLSearchParams({ page: "1", limit: "1000" });
+  if (year !== "ALL") params.set("year", year);
+  if (quarter !== "ALL") params.set("quarter", quarter);
+  const districtsRes = useApiData(`/api/districts?${params.toString()}`);
+  const districts = districtsRes.data?.rows || [];
+  const loading = districtsRes.loading && !districtsRes.data;
+  const loadError = districtsRes.error;
 
-  // ============================================================
-  // FETCH DISTRICTS
-  // ============================================================
-  const fetchDistricts = async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      params.set("page", "1");
-      params.set("limit", "1000");
-      if (year !== "ALL") params.set("year", year);
-      if (quarter !== "ALL") params.set("quarter", quarter);
-
-      const res = await fetch(`${API_URL}/api/districts?${params.toString()}`, {
-        headers: getAuthHeaders(),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      setDistricts(data.rows || []);
-      setSelectedBarangay("ALL");
-    } catch (err) {
-      console.error("District fetch error:", err);
-      setDistricts([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchYears();
-  }, []);
-
-  useEffect(() => {
-    fetchDistricts();
-  }, [year, quarter]);
-
-  const visibleDistricts = useMemo(() => {
-    if (selectedBarangay === "ALL") return districts;
-    return districts.filter((d) => d.barangay === selectedBarangay);
-  }, [districts, selectedBarangay]);
+  const openRow = (d) => openBarangay(d.barangay);
+  const rowTitle = (d) => `Open ${d.barangay} profile`;
+  const num = (v) => Number(v || 0);
 
   // ============================================================
   // SUMMARY METRICS (money values are in millions)
@@ -179,74 +126,61 @@ export default function DistrictsPage() {
             </div>
           </div>
         </div>
-        <table>
-          <thead>
-            <tr>
-              <th>Barangay</th>
-              <th className="tp-num">Collected</th>
-              <th className="tp-num">ML Target</th>
-              <th>Collection Rate</th>
-              <th className="tp-num">Share of Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((d) => {
-              const actual = Number(d.actual_collected || 0);
-              return (
-                <tr key={d.barangay}>
-                  <td style={{ fontWeight: 600 }}>{d.barangay}</td>
-                  <td className="tp-num" title={formatPesoExactFromMillions(actual)}>
-                    {formatPesoExactFromMillions(actual)}
-                  </td>
-                  <td className="tp-num" title={formatPesoExactFromMillions(d.forecasted_revenue)}>
-                    {formatPesoExactFromMillions(d.forecasted_revenue)}
-                  </td>
-                  <td>
-                    <RateBar pct={collectionRate(d)} />
-                  </td>
-                  <td className="tp-num">
-                    {totalMillions > 0 ? formatPercent((actual / totalMillions) * 100) : "0.0%"}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <DataTable
+          rows={districts}
+          rowKey="barangay"
+          searchKeys={["barangay"]}
+          searchPlaceholder="Search barangay…"
+          defaultSort={{ key: "actual_collected", dir: "desc" }}
+          onRowClick={openRow}
+          rowTitle={rowTitle}
+          columns={[
+            { key: "barangay", label: "Barangay", bold: true },
+            { key: "actual_collected", label: "Collected", num: true, sortValue: (d) => num(d.actual_collected), render: (d) => formatPesoExactFromMillions(d.actual_collected) },
+            { key: "forecasted_revenue", label: "ML Target", num: true, sortValue: (d) => num(d.forecasted_revenue), render: (d) => formatPesoExactFromMillions(d.forecasted_revenue) },
+            { key: "rate", label: "Collection Rate", sortValue: collectionRate, render: (d) => <RateBar pct={collectionRate(d)} /> },
+            {
+              key: "share",
+              label: "Share of Total",
+              num: true,
+              sortValue: (d) => num(d.actual_collected),
+              render: (d) => (totalMillions > 0 ? formatPercent((num(d.actual_collected) / totalMillions) * 100) : "0.0%"),
+            },
+          ]}
+        />
       </>
     );
   };
 
-  const businessDetails = () => {
-    const rows = [...districts].sort((a, b) => Number(b.businesses || 0) - Number(a.businesses || 0));
-    return (
-      <table>
-        <thead>
-          <tr>
-            <th>Barangay</th>
-            <th className="tp-num">Registered Businesses</th>
-            <th className="tp-num">Share of Total</th>
-            <th className="tp-num">Avg. Tax per Business</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((d) => {
-            const biz = Number(d.businesses || 0);
-            const perBiz = biz > 0 ? Number(d.actual_collected || 0) / biz : 0;
-            return (
-              <tr key={d.barangay}>
-                <td style={{ fontWeight: 600 }}>{d.barangay}</td>
-                <td className="tp-num">{formatCount(biz)}</td>
-                <td className="tp-num">{totalBiz > 0 ? formatPercent((biz / totalBiz) * 100) : "0.0%"}</td>
-                <td className="tp-num" title={formatPesoExactFromMillions(perBiz)}>
-                  {formatPesoFromMillions(perBiz, 2)}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    );
-  };
+  const businessDetails = () => (
+    <DataTable
+      rows={districts}
+      rowKey="barangay"
+      searchKeys={["barangay"]}
+      searchPlaceholder="Search barangay…"
+      defaultSort={{ key: "businesses", dir: "desc" }}
+      onRowClick={openRow}
+      rowTitle={rowTitle}
+      columns={[
+        { key: "barangay", label: "Barangay", bold: true },
+        { key: "businesses", label: "Registered Businesses", num: true, sortValue: (d) => num(d.businesses), render: (d) => formatCount(d.businesses) },
+        {
+          key: "share",
+          label: "Share of Total",
+          num: true,
+          sortValue: (d) => num(d.businesses),
+          render: (d) => (totalBiz > 0 ? formatPercent((num(d.businesses) / totalBiz) * 100) : "0.0%"),
+        },
+        {
+          key: "perBiz",
+          label: "Avg. Tax per Business",
+          num: true,
+          sortValue: (d) => (num(d.businesses) > 0 ? num(d.actual_collected) / num(d.businesses) : 0),
+          render: (d) => formatPesoFromMillions(num(d.businesses) > 0 ? num(d.actual_collected) / num(d.businesses) : 0, 2),
+        },
+      ]}
+    />
+  );
 
   const complianceDetails = () => {
     // Worst first: these are the barangays that need attention.
@@ -274,97 +208,65 @@ export default function DistrictsPage() {
             <div className="v" style={{ color: "var(--tp-danger-text)" }}>{counts.DELINQUENT}</div>
           </div>
         </div>
-        <table>
-          <thead>
-            <tr>
-              <th>Barangay</th>
-              <th className="tp-num">Compliance</th>
-              <th>Collection Rate</th>
-              <th style={{ textAlign: "center" }}>Risk</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((d) => {
-              const status = riskStatus(d);
-              return (
-                <tr key={d.barangay}>
-                  <td style={{ fontWeight: 600 }}>{d.barangay}</td>
-                  <td className="tp-num" style={{ fontWeight: 600, color: complianceColor(d.performance_score) }}>
-                    {formatPercent(d.performance_score)}
-                  </td>
-                  <td>
-                    <RateBar pct={collectionRate(d)} />
-                  </td>
-                  <td style={{ textAlign: "center" }}>
-                    <span className={`badge ${RISK_BADGE[status] || "badge-gray"}`}>{status}</span>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <DataTable
+          rows={districts}
+          rowKey="barangay"
+          searchKeys={["barangay"]}
+          searchPlaceholder="Search barangay…"
+          defaultSort={{ key: "performance_score", dir: "asc" }}
+          onRowClick={openRow}
+          rowTitle={rowTitle}
+          columns={[
+            { key: "barangay", label: "Barangay", bold: true },
+            {
+              key: "performance_score",
+              label: "Compliance",
+              num: true,
+              sortValue: (d) => num(d.performance_score),
+              style: (d) => ({ fontWeight: 600, color: complianceColor(d.performance_score) }),
+              render: (d) => formatPercent(d.performance_score),
+            },
+            { key: "rate", label: "Collection Rate", sortValue: collectionRate, render: (d) => <RateBar pct={collectionRate(d)} /> },
+            {
+              key: "risk",
+              label: "Risk",
+              align: "center",
+              sortValue: (d) => ["DELINQUENT", "PARTIAL", "FULL"].indexOf(riskStatus(d)),
+              render: (d) => <span className={`badge ${RISK_BADGE[riskStatus(d)] || "badge-gray"}`}>{riskStatus(d)}</span>,
+            },
+          ]}
+        />
       </>
     );
   };
 
+  const filters = (
+    <PeriodFilter years={years} year={year} quarter={quarter} onYear={setYear} onQuarter={setQuarter}>
+      Showing <strong style={{ color: "var(--tp-text)" }}>{periodLabel}</strong>
+    </PeriodFilter>
+  );
+
   if (loading) {
-    return <SkeletonPage cards={3} rows={8} />;
+    return (
+      <div>
+        {filters}
+        <SkeletonPage cards={3} rows={8} />
+      </div>
+    );
   }
 
   return (
     <div>
-      {/* ========================================================
-          FILTERS
-      ========================================================= */}
-      <div style={{ display: "flex", alignItems: "center", gap: 32, marginBottom: 18, flexWrap: "wrap" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <label htmlFor="district-year" style={{ fontWeight: 600, color: "var(--tp-text)" }}>
-            Year:
-          </label>
-          <select
-            id="district-year"
-            value={year}
-            onChange={(e) => setYear(e.target.value)}
-            style={{ padding: "8px 12px", minWidth: 130, width: "auto", fontWeight: 500, cursor: "pointer" }}
-          >
-            <option value="ALL">Overall</option>
-            {years.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
-        </div>
+      {filters}
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }} role="group" aria-label="Quarter">
-          <span style={{ fontWeight: 600, color: "var(--tp-text)" }}>Quarter:</span>
-          {["ALL", "Q1", "Q2", "Q3", "Q4"].map((q) => {
-            const active = quarter === q;
-            return (
-              <button
-                key={q}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setQuarter(q)}
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: 6,
-                  border: "1px solid var(--tp-border-input)",
-                  background: active ? "var(--tp-accent)" : "var(--tp-control)",
-                  color: active ? "var(--tp-on-accent)" : "var(--tp-text-2)",
-                  fontWeight: 600,
-                }}
-              >
-                {q === "ALL" ? "All" : q}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div style={{ marginBottom: 20, color: "var(--tp-muted)", fontSize: 14 }}>
-        Showing district analytics for <strong style={{ color: "var(--tp-text)" }}>{periodLabel}</strong>
-      </div>
+      {loadError && (
+        <InlineAlert type="error" style={{ marginBottom: 16 }}>
+          District data could not be loaded: {loadError}{" "}
+          <button type="button" onClick={districtsRes.reload} style={{ marginLeft: 6, padding: "2px 10px", fontSize: 12 }}>
+            Try again
+          </button>
+        </InlineAlert>
+      )}
 
       {/* ========================================================
           SUMMARY CARDS (click for a breakdown)
@@ -434,27 +336,12 @@ export default function DistrictsPage() {
               Barangay District Performance Breakdown ({districts.length} Districts)
             </div>
             <div style={{ fontSize: 12.5, color: "var(--tp-muted)", marginTop: 2, fontWeight: 400 }}>
-              Click to {tableOpen ? "collapse" : "expand"} the barangay revenue, ML target, collection rate,
-              compliance, and risk list
+              Click to {tableOpen ? "collapse" : "expand"} the barangay list. Sort by any column, search, or
+              click a barangay for its full profile.
             </div>
           </button>
 
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-            {tableOpen && districts.length > 0 && (
-              <select
-                aria-label="Filter by barangay"
-                value={selectedBarangay}
-                onChange={(e) => setSelectedBarangay(e.target.value)}
-                style={{ padding: "6px 10px", fontSize: 12.5, width: "auto", cursor: "pointer" }}
-              >
-                <option value="ALL">All Barangays ({districts.length})</option>
-                {districts.map((d) => (
-                  <option key={d.barangay} value={d.barangay}>
-                    {d.barangay}
-                  </option>
-                ))}
-              </select>
-            )}
             <button
               type="button"
               onClick={() => setTableOpen((prev) => !prev)}
@@ -471,59 +358,53 @@ export default function DistrictsPage() {
         </div>
 
         {tableOpen && (
-          <div style={{ borderTop: "1px solid var(--tp-border)", overflowX: "auto" }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>District</th>
-                  <th className="tp-num">Businesses</th>
-                  <th className="tp-num">Actual Revenue</th>
-                  <th className="tp-num">ML Target</th>
-                  <th>Collection Rate</th>
-                  <th className="tp-num">Compliance</th>
-                  <th style={{ textAlign: "center" }}>Risk</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleDistricts.length === 0 ? (
-                  <tr>
-                    <td colSpan="7" style={{ textAlign: "center", padding: 40, color: "var(--tp-muted)" }}>
-                      No district data available for this selection.
-                    </td>
-                  </tr>
-                ) : (
-                  visibleDistricts.map((d) => {
-                    const actual = Number(d.actual_collected || 0);
-                    const forecast = Number(d.forecasted_revenue || 0);
-                    const performance = Number(d.performance_score || 0);
-                    const status = riskStatus(d);
-                    const compColor = complianceColor(performance);
-
-                    return (
-                      <tr key={d.barangay}>
-                        <td style={{ fontWeight: 600 }}>{d.barangay}</td>
-                        <td className="tp-num">{formatCount(d.businesses)}</td>
-                        <td className="tp-num" style={{ fontWeight: 600 }} title={formatPesoExactFromMillions(actual)}>
-                          {formatPesoFromMillions(actual)}
-                        </td>
-                        <td className="tp-num" style={{ color: "var(--tp-muted)" }} title={formatPesoExactFromMillions(forecast)}>
-                          {formatPesoFromMillions(forecast)}
-                        </td>
-                        <td>
-                          <RateBar pct={collectionRate(d)} />
-                        </td>
-                        <td className="tp-num" style={{ fontWeight: 600, color: compColor }}>
-                          {formatPercent(performance)}
-                        </td>
-                        <td style={{ textAlign: "center" }}>
-                          <span className={`badge ${RISK_BADGE[status] || "badge-gray"}`}>{status}</span>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+          <div style={{ borderTop: "1px solid var(--tp-border)", padding: "14px 20px 6px" }}>
+            <DataTable
+              rows={districts}
+              rowKey="barangay"
+              searchKeys={["barangay"]}
+              searchPlaceholder="Search barangay…"
+              defaultSort={{ key: "actual_collected", dir: "desc" }}
+              onRowClick={openRow}
+              rowTitle={rowTitle}
+              emptyText="No district data available for this selection."
+              columns={[
+                { key: "barangay", label: "District", bold: true },
+                { key: "businesses", label: "Businesses", num: true, sortValue: (d) => num(d.businesses), render: (d) => formatCount(d.businesses) },
+                {
+                  key: "actual_collected",
+                  label: "Actual Revenue",
+                  num: true,
+                  sortValue: (d) => num(d.actual_collected),
+                  style: () => ({ fontWeight: 600 }),
+                  render: (d) => <span title={formatPesoExactFromMillions(d.actual_collected)}>{formatPesoFromMillions(d.actual_collected)}</span>,
+                },
+                {
+                  key: "forecasted_revenue",
+                  label: "ML Target",
+                  num: true,
+                  sortValue: (d) => num(d.forecasted_revenue),
+                  style: () => ({ color: "var(--tp-muted)" }),
+                  render: (d) => <span title={formatPesoExactFromMillions(d.forecasted_revenue)}>{formatPesoFromMillions(d.forecasted_revenue)}</span>,
+                },
+                { key: "rate", label: "Collection Rate", sortValue: collectionRate, render: (d) => <RateBar pct={collectionRate(d)} /> },
+                {
+                  key: "performance_score",
+                  label: "Compliance",
+                  num: true,
+                  sortValue: (d) => num(d.performance_score),
+                  style: (d) => ({ fontWeight: 600, color: complianceColor(d.performance_score) }),
+                  render: (d) => formatPercent(d.performance_score),
+                },
+                {
+                  key: "risk",
+                  label: "Risk",
+                  align: "center",
+                  sortValue: (d) => ["DELINQUENT", "PARTIAL", "FULL"].indexOf(riskStatus(d)),
+                  render: (d) => <span className={`badge ${RISK_BADGE[riskStatus(d)] || "badge-gray"}`}>{riskStatus(d)}</span>,
+                },
+              ]}
+            />
           </div>
         )}
       </div>

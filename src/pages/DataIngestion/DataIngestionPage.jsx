@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { useTheme } from "../../context/ThemeContext";
 import { authHeaders } from "../../context/AppContext";
+import { invalidateData } from "../../data/api";
+import { InlineAlert } from "../../components/ui/Feedback";
 
 const API_URL =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) ||
@@ -89,9 +91,6 @@ async function api(path, init, fallback = "Something went wrong.") {
 
 export default function DataIngestionPage({ onVisualize }) {
   const { isDark } = useTheme();
-  // Same primary blue as the other pages: blurple in dark mode.
-  const accent = isDark ? "#5865f2" : "#1d4ed8";
-  const primaryBtnColors = { background: accent, borderColor: accent };
   const inputRef = useRef(null);
   const [file, setFile] = useState(null);
   const [rows, setRows] = useState(null);
@@ -106,6 +105,7 @@ export default function DataIngestionPage({ onVisualize }) {
   const [busy, setBusy] = useState("");
   const [errors, setErrors] = useState([]);
   const [message, setMessage] = useState("");
+  const [loadError, setLoadError] = useState("");
 
   const [openFilterGroups, setOpenFilterGroups] = useState({
     size: false,
@@ -129,7 +129,10 @@ export default function DataIngestionPage({ onVisualize }) {
 
   useEffect(() => {
     fetch(`${API_URL}/api/businesses`, { headers: authHeaders() })
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error(`The server returned an error (${res.status}).`);
+        return res.json();
+      })
       .then((data) => {
         if (data && data.total > 0) {
           setRows(data.total);
@@ -145,10 +148,16 @@ export default function DataIngestionPage({ onVisualize }) {
                 }
               }
             })
-            .catch(() => {});
+            .catch(() => setLoadError("The saved data's statistics could not be loaded."));
         }
       })
-      .catch(() => {});
+      .catch((e) =>
+        setLoadError(
+          e instanceof TypeError
+            ? "Could not reach the server, so the records already saved can't be shown. Check your connection and refresh."
+            : `The records already saved could not be loaded. ${e.message}`
+        )
+      );
   }, []);
 
   const toggle = (key, value) =>
@@ -220,7 +229,7 @@ export default function DataIngestionPage({ onVisualize }) {
         }
         setPairs(d.size_category_pairs || []);
       })
-      .catch(() => {})
+      .catch((e) => setErrors([`The file could not be read: ${e.message}`]))
       .finally(() => setBusy(""));
   };
 
@@ -324,6 +333,7 @@ export default function DataIngestionPage({ onVisualize }) {
         "The dataset could not be processed."
       );
       setStats(d.stats);
+      invalidateData(); // other pages now load the new records
       setApplied(filters);
       setMessage("");
       setStep(2);
@@ -337,16 +347,14 @@ export default function DataIngestionPage({ onVisualize }) {
         { headers: { "Content-Type": "application/json" } },
         "The data was saved, but the prediction model failed to run."
       );
+      invalidateData(); // other pages now show the new predictions
       setMessage(d.message || "Predictions were generated and saved.");
     });
 
   const s = stats || {};
   const matrix = s.barangay_size_matrix || [];
 
-  const visualize = () => {
-    if (onVisualize) return onVisualize();
-    setErrors(["The Visualization button isn't connected yet."]);
-  };
+  const visualize = () => onVisualize?.();
 
   const secondaryBtnStyle = {
     background: "var(--tp-surface)",
@@ -402,19 +410,9 @@ export default function DataIngestionPage({ onVisualize }) {
                 fontSize: 13,
                 fontWeight: 700,
                 cursor: isClickable ? "pointer" : "default",
-                background: isActive
-                  ? accent
-                  : isDark
-                  ? "#2b2d31"
-                  : "#f8fafc",
-                color: isActive
-                  ? "#ffffff"
-                  : "var(--tp-accent-text)",
-                border: isActive
-                  ? `1px solid ${accent}`
-                  : isDark
-                  ? "1px solid #3f4147"
-                  : "1px solid #bfdbfe",
+                background: isActive ? "var(--tp-accent)" : "var(--tp-surface-2)",
+                color: isActive ? "var(--tp-on-accent)" : "var(--tp-accent-text)",
+                border: isActive ? "1px solid var(--tp-accent)" : "1px solid var(--tp-accent-border)",
                 transition: "all 0.15s ease",
               }}
             >
@@ -423,19 +421,21 @@ export default function DataIngestionPage({ onVisualize }) {
           );
         })}
 
-        <button
-          type="button"
-          className="btn-primary"
-          onClick={visualize}
-          style={{
-            padding: "10px 20px",
-            borderRadius: 8,
-            fontWeight: 700,
-            ...primaryBtnColors,
-          }}
-        >
-          <BarChart3 size={15} /> Visualization
-        </button>
+        {onVisualize && (
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={visualize}
+            title="Open Revenue Analytics & Forecast"
+            style={{
+              padding: "10px 20px",
+              borderRadius: 8,
+              fontWeight: 700,
+            }}
+          >
+            <BarChart3 size={15} /> Visualization
+          </button>
+        )}
       </div>
 
       <div
@@ -554,8 +554,7 @@ export default function DataIngestionPage({ onVisualize }) {
               padding: "8px 18px",
               borderRadius: 8,
               fontWeight: 600,
-              ...primaryBtnColors,
-            }}
+              }}
           >
             {busy === "process" ? (
               <>
@@ -567,6 +566,12 @@ export default function DataIngestionPage({ onVisualize }) {
           </button>
         </div>
       </div>
+
+      {loadError && (
+        <InlineAlert type="error" style={{ marginBottom: 12 }}>
+          {loadError}
+        </InlineAlert>
+      )}
 
       {errors.length > 0 && (
         <div className="di-err">
@@ -605,20 +610,8 @@ export default function DataIngestionPage({ onVisualize }) {
               pick(e.dataTransfer.files?.[0]);
             }}
             style={{
-              background: isDark
-                ? drag
-                  ? "#35373c"
-                  : "#2b2d31"
-                : drag
-                ? "#eff6ff"
-                : "#f8fafc",
-              border: isDark
-                ? drag
-                  ? "2px dashed #5865f2"
-                  : "2px dashed #4e5058"
-                : drag
-                ? "2px dashed #2563eb"
-                : "2px dashed #cbd5e1",
+              background: drag ? "var(--tp-accent-soft)" : "var(--tp-surface-2)",
+              border: drag ? "2px dashed var(--tp-accent)" : "2px dashed var(--tp-border-strong)",
               color: "var(--tp-text)",
             }}
           >
@@ -626,7 +619,7 @@ export default function DataIngestionPage({ onVisualize }) {
               <div className="file-row di-file">
                 <FileSpreadsheet
                   size={28}
-                  color={isDark ? "#60a5fa" : "#2563eb"}
+                  color="var(--tp-accent-text)"
                 />
                 <div className="grow">
                   <div
@@ -652,15 +645,7 @@ export default function DataIngestionPage({ onVisualize }) {
                   className="btn-sm"
                   title="Remove file"
                   onClick={reset}
-                  style={
-                    isDark
-                      ? {
-                          background: "#383a40",
-                          border: "1px solid #4e5058",
-                          color: "#f2f3f5",
-                        }
-                      : undefined
-                  }
+
                 >
                   <X size={15} />
                 </button>
@@ -670,7 +655,7 @@ export default function DataIngestionPage({ onVisualize }) {
                 <UploadCloud
                   size={32}
                   strokeWidth={1.8}
-                  color={isDark ? "#60a5fa" : "#2563eb"}
+                  color="var(--tp-accent-text)"
                 />
                 <div
                   className="di-drop-t"
@@ -727,13 +712,7 @@ export default function DataIngestionPage({ onVisualize }) {
                 fontSize: 11.5,
                 padding: "4px 10px",
                 fontWeight: 700,
-                ...(isDark
-                  ? {
-                      background: "rgba(22, 163, 74, 0.2)",
-                      color: "#4ade80",
-                      border: "1px solid rgba(74, 222, 128, 0.35)",
-                    }
-                  : {}),
+
               }}
             >
               {num(s.total)} records
@@ -746,17 +725,17 @@ export default function DataIngestionPage({ onVisualize }) {
                 [
                   "TOTAL RECORDS",
                   s.total,
-                  isDark ? "#f2f3f5" : "#0f172a",
+                  "var(--tp-text)",
                 ],
                 [
                   "FOR RENEWAL (RENEW)",
                   s.renew ?? s.full ?? 0,
-                  isDark ? "#4ade80" : "#16a34a",
+                  "var(--tp-success-text)",
                 ],
                 [
                   "NEW BUSINESSES (NEW)",
                   s.new_business ?? s.partial ?? 0,
-                  isDark ? "#60a5fa" : "#2563eb",
+                  "var(--tp-accent-text)",
                 ],
               ].map(([t, v, c]) => (
                 <div
@@ -833,7 +812,7 @@ export default function DataIngestionPage({ onVisualize }) {
                   style={{
                     width: "100%",
                     padding: "16px 20px",
-                    background: isDark ? "#2b2d31" : "#ffffff",
+                    background: "var(--tp-surface)",
                     border: "none",
                     borderBottom: openStatBoxes.matrix
                       ? "1px solid var(--tp-border)"
@@ -851,12 +830,12 @@ export default function DataIngestionPage({ onVisualize }) {
                   {openStatBoxes.matrix ? (
                     <ChevronUp
                       size={18}
-                      color={isDark ? "#b5bac1" : "#64748b"}
+                      color="var(--tp-muted)"
                     />
                   ) : (
                     <ChevronDown
                       size={18}
-                      color={isDark ? "#b5bac1" : "#64748b"}
+                      color="var(--tp-muted)"
                     />
                   )}
                 </button>
@@ -915,7 +894,7 @@ export default function DataIngestionPage({ onVisualize }) {
               className="btn-primary"
               onClick={predict}
               disabled={busy !== ""}
-              style={{ ...primaryBtnColors, fontWeight: 600 }}
+              style={{ fontWeight: 600 }}
             >
               {busy === "predict" ? (
                 <>
@@ -978,8 +957,8 @@ function FilterAccordion({
           {selected.length > 0 && (
             <span
               style={{
-                background: isDark ? "rgba(59, 130, 246, 0.22)" : "#dbeafe",
-                color: isDark ? "#93c5fd" : "#1d4ed8",
+                background: "var(--tp-accent-soft)",
+                color: "var(--tp-accent-text)",
                 borderRadius: 999,
                 padding: "2px 8px",
                 fontSize: 11,
@@ -991,9 +970,9 @@ function FilterAccordion({
           )}
         </div>
         {isOpen ? (
-          <ChevronUp size={16} color={isDark ? "#b5bac1" : "#64748b"} />
+          <ChevronUp size={16} color="var(--tp-muted)" />
         ) : (
-          <ChevronDown size={16} color={isDark ? "#b5bac1" : "#64748b"} />
+          <ChevronDown size={16} color="var(--tp-muted)" />
         )}
       </button>
 
@@ -1067,7 +1046,7 @@ function CollapsibleStatBox({
         style={{
           width: "100%",
           padding: "16px 20px",
-          background: isDark ? "#2b2d31" : "#ffffff",
+          background: "var(--tp-surface)",
           border: "none",
           borderBottom: isOpen
             ? "1px solid var(--tp-border)"
@@ -1083,9 +1062,9 @@ function CollapsibleStatBox({
       >
         <span>{title}</span>
         {isOpen ? (
-          <ChevronUp size={18} color={isDark ? "#b5bac1" : "#64748b"} />
+          <ChevronUp size={18} color="var(--tp-muted)" />
         ) : (
-          <ChevronDown size={18} color={isDark ? "#b5bac1" : "#64748b"} />
+          <ChevronDown size={18} color="var(--tp-muted)" />
         )}
       </button>
 

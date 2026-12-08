@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { KeyRound } from "lucide-react";
 import { useApp, API_URL } from "../../context/AppContext";
-import { useTheme } from "../../context/ThemeContext";
+import { InlineAlert } from "../../components/ui/Feedback";
 
 const EMPTY_FORM = { current: "", next: "", confirm: "" };
 
 export default function ChangePasswordPage() {
   const { currentUser, getAuthHeaders, replaceToken } = useApp();
-  const { isDark } = useTheme();
 
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -62,10 +61,8 @@ export default function ChangePasswordPage() {
     }
   };
 
-  const headingColor = isDark ? "#f2f3f5" : "#0f172a";
-  const mutedColor = isDark ? "#b5bac1" : "#64748b";
-  const labelColor = isDark ? "#dbdee1" : undefined;
-  const accentColor = isDark ? "#949cf7" : "#2563eb";
+  const headingColor = "var(--tp-text)";
+  const mutedColor = "var(--tp-muted)";
 
   return (
     <div
@@ -78,7 +75,7 @@ export default function ChangePasswordPage() {
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-        <KeyRound size={18} color={accentColor} />
+        <KeyRound size={18} color="var(--tp-accent-text)" />
         <h2 style={{ fontSize: 16, fontWeight: 700, color: headingColor, margin: 0 }}>
           Change Password
         </h2>
@@ -94,7 +91,7 @@ export default function ChangePasswordPage() {
           { name: "confirm", label: "Confirm New Password", autoComplete: "new-password" },
         ].map((field) => (
           <div key={field.name} className="form-group">
-            <label className="form-label" style={{ color: labelColor }}>
+            <label className="form-label">
               {field.label}
             </label>
             <input
@@ -118,7 +115,6 @@ export default function ChangePasswordPage() {
             justifyContent: "center",
             padding: 11,
             marginTop: 8,
-            ...(isDark ? { background: "#5865f2", borderColor: "#5865f2" } : {}),
           }}
         >
           {saving ? "Saving..." : "Change Password"}
@@ -126,27 +122,9 @@ export default function ChangePasswordPage() {
       </form>
 
       {message && (
-        <div
-          style={{
-            marginTop: 14,
-            padding: "10px 12px",
-            borderRadius: 8,
-            fontSize: 12.5,
-            background: message.ok
-              ? "var(--tp-success-soft)"
-              : "var(--tp-danger-soft)",
-            border: `1px solid ${
-              message.ok
-                ? isDark ? "#4ade80" : "#bbf7d0"
-                : isDark ? "#f87171" : "#fecaca"
-            }`,
-            color: message.ok
-              ? "var(--tp-success-text)"
-              : "var(--tp-danger-text)",
-          }}
-        >
+        <InlineAlert type={message.ok ? "success" : "error"} style={{ marginTop: 14 }}>
           {message.text}
-        </div>
+        </InlineAlert>
       )}
     </div>
   );

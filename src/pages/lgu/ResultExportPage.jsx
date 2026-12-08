@@ -1,14 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
-import { FileText, FileSpreadsheet, Download } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import { useTheme } from '../../context/ThemeContext';
-import { useFeedback } from '../../components/ui/Feedback';
+import { useMemo, useState } from 'react';
+import { FileText, FileSpreadsheet, Download, ClipboardList, Table2 } from 'lucide-react';
+import { useFeedback, InlineAlert } from '../../components/ui/Feedback';
+import { SkeletonTable } from '../../components/ui/Skeleton';
+import PeriodFilter from '../../components/ui/PeriodFilter';
+import { usePredictions, yearsOf } from '../../data/api';
+import { usePeriod, matchesPeriod } from '../../hooks/usePeriod';
 import { formatPeso, formatPesoCompact } from '../../utils/format';
-
-const API_URL =
-  import.meta.env.VITE_API_URL ||
-  (import.meta.env.DEV ? 'http://localhost:5000' : '');
-const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
+import { downloadCsv, downloadExcel } from '../../utils/exportFile';
 
 // ------------------------------------------------------------------
 // helpers
@@ -227,228 +225,254 @@ function districtsHtml(rows) {
 }
 
 // ------------------------------------------------------------------
+// field inspection list: businesses with the biggest tax gap
+// ------------------------------------------------------------------
+const INSPECTION_CSS = `
+  .brgy{font-size:14px;margin:22px 0 6px;padding-bottom:4px;border-bottom:2px solid #0f172a;break-after:avoid}
+  .brgy span{font-weight:400;color:#64748b;font-size:12px}
+  td.box{width:22px;text-align:center} td.box i{display:inline-block;width:12px;height:12px;border:1.5px solid #334155;border-radius:2px}
+  td.notes{width:28%} tr{break-inside:avoid}
+  .sign{display:flex;gap:40px;margin-top:36px;font-size:12px} .sign div{flex:1;border-top:1px solid #334155;padding-top:4px}`;
+
+function inspectionRows(rows, limit) {
+  const list = rows.filter((r) => gapOf(r) > 0).sort((a, b) => gapOf(b) - gapOf(a));
+  return limit === 'ALL' ? list : list.slice(0, Number(limit));
+}
+
+function inspectionHtml(list) {
+  const groups = {};
+  list.forEach((r) => {
+    const k = String(r.barangay || 'UNKNOWN').toUpperCase();
+    (groups[k] ||= []).push(r);
+  });
+  const ordered = Object.entries(groups).sort(
+    ([, a], [, b]) => b.reduce((t, r) => t + gapOf(r), 0) - a.reduce((t, r) => t + gapOf(r), 0)
+  );
+  let n = 0;
+  return `<style>${INSPECTION_CSS}</style>
+    <div class="sub">Businesses with the largest tax gap first, grouped by barangay. Tick each one after the visit and note what was found.</div>
+    ${ordered.map(([brgy, items]) => `
+      <div class="brgy">${esc(brgy)} <span>· ${items.length} business${items.length === 1 ? '' : 'es'} · ${peso(items.reduce((t, r) => t + gapOf(r), 0))} total gap</span></div>
+      <table><thead><tr><th>#</th><th>Business ID</th><th>Category</th><th>Size</th><th>Period</th><th>Expected</th><th>Paid</th><th>Tax gap</th><th>Visited</th><th>Notes</th></tr></thead><tbody>
+      ${items.map((r) => `<tr><td>${++n}</td><td><b>${esc(r.business_id)}</b></td><td>${esc(r.business_category)}</td><td>${esc(r.business_size)}</td>
+        <td>${esc(r.quarter)} ${esc(r.year)}</td><td>${peso(forecastOf(r))}</td><td>${peso(collectedOf(r))}</td>
+        <td style="color:#dc2626;font-weight:700">${peso(gapOf(r))}</td><td class="box"><i></i></td><td class="notes"></td></tr>`).join('')}
+      </tbody></table>`).join('')}
+    <div class="sign"><div>Inspected by</div><div>Date</div><div>Reviewed by</div></div>`;
+}
+
+// ------------------------------------------------------------------
+// spreadsheet exports
+// ------------------------------------------------------------------
+const RECORD_HEADERS = ['Business ID', 'Barangay', 'Business Size', 'Business Category', 'Year', 'Quarter',
+  'Forecasted Revenue', 'Actual Collected', 'Tax Gap', 'Tax Gap %', 'Performance Score'];
+const recordRow = (r) => [r.business_id, r.barangay, r.business_size, r.business_category, r.year, r.quarter,
+  forecastOf(r), collectedOf(r), gapOf(r), Number(r.tax_gap_percentage ?? 0), Number(r.performance_score ?? 0)];
+
+function bySize(rows) {
+  const g = {};
+  rows.forEach((r) => {
+    const k = String(r.business_size || 'UNKNOWN').toUpperCase();
+    (g[k] ||= { n: 0, f: 0, c: 0, g: 0 });
+    g[k].n += 1; g[k].f += forecastOf(r); g[k].c += collectedOf(r); g[k].g += gapOf(r);
+  });
+  return Object.entries(g).sort(([, a], [, b]) => b.g - a.g);
+}
+
+const rate = (c, f) => (f > 0 ? Math.round((c / f) * 1000) / 10 : '');
+
+function excelSheets(rows) {
+  return [
+    {
+      name: 'By Period',
+      headers: ['Period', 'Forecasted Revenue', 'Actual Collected', 'Tax Gap', 'Collection Rate %'],
+      rows: byPeriod(rows).map(([k, v]) => [k, v.f, v.c, v.g, rate(v.c, v.f)]),
+      numeric: [1, 2, 3, 4],
+    },
+    {
+      name: 'By Barangay',
+      headers: ['Barangay', 'Records', 'Forecasted Revenue', 'Actual Collected', 'Tax Gap', 'Collection Rate %', 'Risk'],
+      rows: byBarangay(rows).map(([k, v]) => [k, v.n, v.f, v.c, v.g, rate(v.c, v.f), risk(v.g)[0]]),
+      numeric: [2, 3, 4, 5],
+    },
+    {
+      name: 'By Business Size',
+      headers: ['Business Size', 'Records', 'Forecasted Revenue', 'Actual Collected', 'Tax Gap', 'Collection Rate %'],
+      rows: bySize(rows).map(([k, v]) => [k, v.n, v.f, v.c, v.g, rate(v.c, v.f)]),
+      numeric: [2, 3, 4, 5],
+    },
+    { name: 'Prediction Records', headers: RECORD_HEADERS, rows: rows.map(recordRow), numeric: [6, 7, 8, 9, 10] },
+  ];
+}
+
+// ------------------------------------------------------------------
 // page
 // ------------------------------------------------------------------
 export default function ResultExportPage() {
-  const { getAuthHeaders } = useApp();
-  const { isDark } = useTheme();
   const { toast } = useFeedback();
+  const { rows: data, loading, error } = usePredictions();
+  const { year, quarter, setYear, setQuarter } = usePeriod();
+  const [inspectionLimit, setInspectionLimit] = useState('50');
 
-  const runExport = (title, rows, html) => {
-    if (printReport(title, filterLabel, rows, html) === false) {
+  const years = useMemo(() => yearsOf(data), [data]);
+  const rows = useMemo(() => data.filter((r) => matchesPeriod(r, year, quarter)), [data, year, quarter]);
+
+  const filterLabel = `Year: ${year === 'ALL' ? 'All' : year} · Quarter: ${quarter === 'ALL' ? 'All' : quarter}`;
+  const fileTag = `${year === 'ALL' ? 'AllYears' : year}${quarter === 'ALL' ? '' : `_${quarter}`}`;
+  const ready = !loading && rows.length > 0;
+
+  const runExport = (title, list, html) => {
+    if (printReport(title, filterLabel, list, html) === false) {
       toast.error('Your browser blocked the report window. Allow pop-ups for this site, then try again.');
     }
   };
-  const [data, setData] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [year, setYear] = useState('ALL');
-  const [quarter, setQuarter] = useState('ALL');
-
-  useEffect(() => {
-    let live = true;
-    fetch(`${API_URL}/api/predictions?page=1&limit=10000`, {
-      headers: getAuthHeaders(),
-    })
-      .then((res) => { if (!res.ok) throw new Error(`Prediction API returned ${res.status}`); return res.json(); })
-      .then((result) => {
-        const rows = Array.isArray(result) ? result : result?.predictions || result?.data || [];
-        if (live) setData(Array.isArray(rows) ? rows : []);
-      })
-      .catch((e) => live && setError(`Prediction data could not be loaded. ${e.message}`))
-      .finally(() => live && setLoading(false));
-    return () => { live = false; };
-  }, []);
-
-  const years = useMemo(() => [...new Set(data.map((r) => r.year).filter(Boolean))].sort((a, b) => b - a), [data]);
-
-  const rows = useMemo(
-    () => data.filter((r) =>
-      (year === 'ALL' || String(r.year) === year) &&
-      (quarter === 'ALL' || String(r.quarter).toUpperCase() === quarter)),
-    [data, year, quarter],
-  );
-
-  const filterLabel = `Year: ${year === 'ALL' ? 'All' : year} · Quarter: ${quarter === 'ALL' ? 'All' : quarter}`;
-  const ready = !loading && rows.length > 0;
 
   const DOCUMENTS = [
     {
       title: 'Analytics_Graphs.pdf',
-      format: 'PDF Report',
+      format: 'PDF',
       description: 'Line, bar and pie graphs: forecast vs actual and tax gap.',
       icon: FileText,
-      iconColor: isDark ? '#949cf7' : '#2563eb',
+      tone: 'var(--tp-accent-text)',
       onExport: () => runExport('Analytics Graphs', rows, analyticsHtml(rows)),
     },
     {
       title: 'Districts_Table.pdf',
-      format: 'PDF Report',
+      format: 'PDF',
       description: 'Bar and pie graphs plus the district compliance and risk table.',
-      icon: FileSpreadsheet,
-      iconColor: isDark ? '#4ade80' : '#16a34a',
+      icon: FileText,
+      tone: 'var(--tp-accent-text)',
       onExport: () => runExport('Districts Table', rows, districtsHtml(rows)),
+    },
+    {
+      title: 'Field_Inspection_List.pdf',
+      format: 'PDF',
+      description: (
+        <>
+          Printable checklist of businesses with the largest tax gap, grouped by barangay, with space for notes.{' '}
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
+            Include
+            <select
+              value={inspectionLimit}
+              onChange={(e) => setInspectionLimit(e.target.value)}
+              style={{ width: 'auto', padding: '3px 6px', fontSize: 12 }}
+            >
+              <option value="25">top 25</option>
+              <option value="50">top 50</option>
+              <option value="100">top 100</option>
+              <option value="ALL">all with a gap</option>
+            </select>
+          </label>
+        </>
+      ),
+      icon: ClipboardList,
+      tone: 'var(--tp-danger-text)',
+      onExport: () => {
+        const list = inspectionRows(rows, inspectionLimit);
+        if (list.length === 0) {
+          toast.info('No business has a tax gap for this selection, so there is nothing to inspect.');
+          return;
+        }
+        runExport('Field Inspection List', list, inspectionHtml(list));
+      },
+    },
+    {
+      title: `TaxPredict_Report_${fileTag}.xlsx`,
+      format: 'Excel',
+      description: 'Workbook with sheets by period, barangay and business size, plus every prediction record.',
+      icon: FileSpreadsheet,
+      tone: 'var(--tp-success-text)',
+      onExport: () => {
+        downloadExcel(`TaxPredict_Report_${fileTag}.xlsx`, excelSheets(rows));
+        toast.success('Excel workbook downloaded.');
+      },
+    },
+    {
+      title: `Prediction_Records_${fileTag}.csv`,
+      format: 'CSV',
+      description: 'Every prediction record as plain comma-separated values, for any spreadsheet or database.',
+      icon: Table2,
+      tone: 'var(--tp-success-text)',
+      onExport: () => {
+        downloadCsv(`Prediction_Records_${fileTag}.csv`, RECORD_HEADERS, rows.map(recordRow));
+        toast.success('CSV file downloaded.');
+      },
     },
   ];
 
-  const headingColor = isDark ? '#f2f3f5' : '#0f172a';
-  const mutedColor = isDark ? '#b5bac1' : '#64748b';
-  const descColor = isDark ? '#dbdee1' : '#475569';
-  const cell = {
-    padding: '14px 8px',
-    borderBottom: "1px solid var(--tp-border-subtle)",
-  };
-  const head = {
-    padding: '10px 8px',
-    borderBottom: "1px solid var(--tp-border)",
-  };
-
   return (
-    <div
-      style={{
-        background: "var(--tp-surface)",
-        borderRadius: 12,
-        border: "1px solid var(--tp-border)",
-        padding: 24,
-      }}
-    >
-      <div style={{ fontSize: 16, fontWeight: 700, color: headingColor }}>
-        Reports &amp; Export Center
-      </div>
-      <div style={{ fontSize: 13, color: mutedColor, marginTop: 4 }}>
-        Generate and download statutory fiscal reports and spatial analytics documents.
+    <div className="card" style={{ padding: 24 }}>
+      <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--tp-text)' }}>Reports &amp; Export Center</div>
+      <div style={{ fontSize: 13, color: 'var(--tp-muted)', marginTop: 4, marginBottom: 20 }}>
+        Download printable reports (PDF) or the figures themselves (Excel, CSV) for the selected period.
       </div>
 
-      {/* Year / quarter selection */}
-      <div
-        style={{
-          display: 'flex',
-          gap: 16,
-          flexWrap: 'wrap',
-          alignItems: 'flex-end',
-          marginTop: 20,
-          padding: 16,
-          background: "var(--tp-surface-2)",
-          border: "1px solid var(--tp-border)",
-          borderRadius: 10,
-        }}
+      <PeriodFilter
+        years={years}
+        year={year}
+        quarter={quarter}
+        onYear={setYear}
+        onQuarter={setQuarter}
+        disabled={loading}
+        style={{ padding: 16, background: 'var(--tp-surface-2)', border: '1px solid var(--tp-border)', borderRadius: 10 }}
       >
-        <div style={{ width: 180 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--tp-text-2)", marginBottom: 5 }}>
-            Year
-          </div>
-          <select value={year} onChange={(e) => setYear(e.target.value)} disabled={loading}>
-            <option value="ALL">All years</option>
-            {years.map((y) => <option key={y} value={String(y)}>{y}</option>)}
-          </select>
-        </div>
-        <div style={{ width: 180 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--tp-text-2)", marginBottom: 5 }}>
-            Quarter
-          </div>
-          <select value={quarter} onChange={(e) => setQuarter(e.target.value)} disabled={loading}>
-            <option value="ALL">All quarters</option>
-            {QUARTERS.map((q) => <option key={q} value={q}>{q}</option>)}
-          </select>
-        </div>
-        <div style={{ fontSize: 13, color: mutedColor, paddingBottom: 9 }}>
-          {loading ? (
-            <span>Loading prediction data…</span>
-          ) : (
-            <><b style={{ color: headingColor }}>{rows.length.toLocaleString()}</b> prediction records match</>
-          )}
-        </div>
-      </div>
+        {!loading && (
+          <>
+            <b style={{ color: 'var(--tp-text)' }}>{rows.length.toLocaleString()}</b> prediction records match
+          </>
+        )}
+      </PeriodFilter>
 
-      {error && (
-        <div
-          style={{
-            marginTop: 12,
-            padding: '10px 14px',
-            background: "var(--tp-warning-soft)",
-            border: isDark ? '1px solid #fb923c' : 'none',
-            color: "var(--tp-warning-text)",
-            fontSize: 13,
-            borderRadius: 8,
-          }}
-        >
-          {error}
-        </div>
-      )}
+      {error && <InlineAlert type="error" style={{ marginBottom: 12 }}>{error}</InlineAlert>}
       {!loading && !error && rows.length === 0 && (
-        <div style={{ marginTop: 12, fontSize: 13, color: isDark ? '#fde047' : '#b45309' }}>
-          No predictions for this selection. Choose another year or quarter, or run the prediction first.
-        </div>
+        <InlineAlert type="info" style={{ marginBottom: 12 }}>
+          No predictions for this selection. Choose another year or quarter, or generate predictions on the Data
+          Ingestion page first.
+        </InlineAlert>
       )}
 
-      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, marginTop: 20 }}>
-        <thead>
-          <tr style={{ textAlign: 'left', color: isDark ? '#b5bac1' : '#94a3b8', fontSize: 11, fontWeight: 600 }}>
-            <th style={head}>DOCUMENT TITLE</th>
-            <th style={head}>FORMAT</th>
-            <th style={head}>COVERS</th>
-            <th style={head}>DESCRIPTION</th>
-            <th style={head}>ACTION</th>
-          </tr>
-        </thead>
-        <tbody>
-          {DOCUMENTS.map((doc) => {
-            const Icon = doc.icon;
-            return (
-              <tr key={doc.title}>
-                <td style={cell}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <Icon size={17} color={doc.iconColor} />
-                    <span style={{ fontWeight: 600, color: headingColor }}>{doc.title}</span>
-                  </div>
-                </td>
-                <td style={cell}>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 600,
-                      padding: '3px 10px',
-                      borderRadius: 999,
-                      background: "var(--tp-accent-soft)",
-                      color: "var(--tp-accent-text)",
-                    }}
-                  >
-                    {doc.format}
-                  </span>
-                </td>
-                <td style={{ ...cell, color: mutedColor }}>{filterLabel}</td>
-                <td style={{ ...cell, color: descColor, maxWidth: 320 }}>{doc.description}</td>
-                <td style={cell}>
-                  <button
-                    onClick={doc.onExport}
-                    disabled={!ready}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      background: ready
-                        ? "var(--tp-accent)"
-                        : isDark
-                        ? '#4752c4'
-                        : '#93c5fd',
-                      opacity: ready ? 1 : 0.55,
-                      color: '#fff',
-                      border: 'none',
-                      borderRadius: 7,
-                      padding: '7px 14px',
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                      cursor: ready ? 'pointer' : 'not-allowed',
-                    }}
-                  >
-                    <Download size={13} /> Export
-                  </button>
-                </td>
+      {loading ? (
+        <SkeletonTable rows={5} />
+      ) : (
+        <div style={{ overflowX: 'auto' }}>
+          <table>
+            <thead>
+              <tr>
+                <th>Document</th>
+                <th>Format</th>
+                <th>Covers</th>
+                <th>Description</th>
+                <th style={{ textAlign: 'right' }}>Action</th>
               </tr>
-            );
-          })}
-        </tbody>
-      </table>
+            </thead>
+            <tbody>
+              {DOCUMENTS.map((doc) => {
+                const Icon = doc.icon;
+                return (
+                  <tr key={doc.format + doc.title}>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <Icon size={17} color={doc.tone} aria-hidden="true" />
+                        <span style={{ fontWeight: 600, color: 'var(--tp-text)' }}>{doc.title}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <span className={`badge ${doc.format === 'PDF' ? 'badge-blue' : 'badge-green'}`}>{doc.format}</span>
+                    </td>
+                    <td style={{ color: 'var(--tp-muted)', whiteSpace: 'nowrap' }}>{filterLabel}</td>
+                    <td style={{ color: 'var(--tp-text-2)', maxWidth: 360 }}>{doc.description}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      <button className="btn-primary" onClick={doc.onExport} disabled={!ready}>
+                        <Download size={13} /> {doc.format === 'PDF' ? 'Print / Save PDF' : 'Download'}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

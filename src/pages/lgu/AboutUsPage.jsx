@@ -61,12 +61,12 @@ export default function AboutUsPage() {
     padding: 24,
   };
 
-  const headingColor = isDark ? '#f2f3f5' : '#0f172a';
-  const bodyColor = isDark ? '#dbdee1' : '#334155';
-  const mutedColor = isDark ? '#b5bac1' : '#64748b';
-  const listColor = isDark ? '#dbdee1' : '#475569';
-  const accentColor = isDark ? '#949cf7' : '#2563eb';
-  const iconBoxBg = isDark ? 'rgba(88, 101, 242, 0.18)' : '#eff6ff';
+  const headingColor = 'var(--tp-text)';
+  const bodyColor = 'var(--tp-text-2)';
+  const mutedColor = 'var(--tp-muted)';
+  const listColor = 'var(--tp-text-2)';
+  const accentColor = 'var(--tp-accent-text)';
+  const iconBoxBg = 'var(--tp-accent-soft)';
 
   return (
     <div>
@@ -232,7 +232,7 @@ function ContactBlock({ icon: Icon, title, isDark, children }) {
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 10 }}>
-        <Icon size={15} color={isDark ? '#949cf7' : '#2563eb'} />
+        <Icon size={15} color="var(--tp-accent-text)" />
         <span style={{ fontSize: 13, fontWeight: 700, color: "var(--tp-text)" }}>
           {title}
         </span>

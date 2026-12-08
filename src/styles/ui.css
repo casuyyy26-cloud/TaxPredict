@@ -330,3 +330,43 @@ html[data-theme="dark"] .tp-stat-card.red .tp-stat-value { color: #fca5a5; }
   .tp-modal-overlay, .tp-modal, .tp-toast, .tp-skeleton { animation: none; }
   .tp-stat-card, .tp-stat-card:hover, .tp-stat-cover { transition: none; transform: none; }
 }
+
+/* ---------- Year / quarter filter ---------- */
+.tp-period { display: flex; align-items: flex-end; gap: 20px; flex-wrap: wrap; margin-bottom: 18px; }
+.tp-period-field { display: flex; flex-direction: column; gap: 5px; }
+.tp-period-field > span { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tp-muted); }
+.tp-period-field select { width: auto; min-width: 140px; padding: 7px 10px; font-weight: 500; cursor: pointer; }
+.tp-period-extra { font-size: 13px; color: var(--tp-muted); padding-bottom: 8px; }
+.tp-seg { display: inline-flex; border: 1px solid var(--tp-border-input); border-radius: 8px; overflow: hidden; background: var(--tp-control); }
+.tp-seg button { border: none; border-radius: 0; background: transparent; color: var(--tp-text-2); padding: 7px 14px; font-weight: 600; font-size: 13px; }
+.tp-seg button + button { border-left: 1px solid var(--tp-border-input); }
+.tp-seg button:hover:not(:disabled) { background: var(--tp-surface-2); }
+.tp-seg button.active { background: var(--tp-accent); color: var(--tp-on-accent); }
+
+/* ---------- Sortable / searchable tables ---------- */
+.tp-table-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.tp-search { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--tp-border-input); border-radius: 8px; background: var(--tp-input); color: var(--tp-muted); min-width: 220px; }
+.tp-search input { border: none; background: transparent; padding: 7px 0; width: 100%; outline: none; box-shadow: none; color: var(--tp-text); }
+.tp-search:focus-within { border-color: var(--tp-accent); box-shadow: 0 0 0 3px var(--tp-focus-ring); }
+.tp-table-count { font-size: 12px; color: var(--tp-muted); }
+.tp-th-sort { display: inline-flex; align-items: center; gap: 4px; border: none; background: transparent; padding: 0; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
+.tp-th-sort:hover { background: transparent; color: var(--tp-text); }
+.tp-th-sort svg { opacity: 0.45; }
+.tp-th-sort.active { color: var(--tp-accent-text); }
+.tp-th-sort.active svg { opacity: 1; }
+th.tp-num .tp-th-sort { flex-direction: row; }
+.tp-table-empty { text-align: center; color: var(--tp-muted); padding: 22px 12px !important; }
+.tp-row-link { cursor: pointer; }
+.tp-row-link:hover td { color: var(--tp-accent-text); }
+
+/* ---------- Trend badge (year-over-year) ---------- */
+.tp-trend { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; margin-left: 2px; }
+.tp-trend.good { background: var(--tp-success-soft); color: var(--tp-success-text); }
+.tp-trend.bad { background: var(--tp-danger-soft); color: var(--tp-danger-text); }
+.tp-trend.flat { background: var(--tp-surface-2); color: var(--tp-muted); }
+.tp-stat-trend { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--tp-muted); margin-bottom: 4px; }
+
+/* ---------- Heatmap: selected barangay strip ---------- */
+.map-selected { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; background: var(--tp-accent-soft); border-bottom: 1px solid var(--tp-accent-border); }
+.map-selected-name { font-weight: 800; font-size: 14px; color: var(--tp-accent-text); }
+.map-selected-sub { font-size: 12px; color: var(--tp-text-2); margin-top: 2px; }

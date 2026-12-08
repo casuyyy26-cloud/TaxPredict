@@ -12,6 +12,7 @@ export const PAGE_DEFINITIONS = [
   { id: 'heatmap',   label: 'Cabuyao Heatmap',              viewerAllowed: true,  personnelAssignable: true },
   { id: 'reports',   label: 'Reports & Export',             viewerAllowed: false, personnelAssignable: true },
   { id: 'personnel', label: 'Manage Personnel',             viewerAllowed: false, personnelAssignable: false },
+  { id: 'activity',  label: 'Activity Log',                 viewerAllowed: false, personnelAssignable: false },
   { id: 'about',     label: 'About Us',                     viewerAllowed: true,  personnelAssignable: true },
 ];
 

@@ -1,6 +1,10 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useMemo } from "react";
 import { ChevronDown } from "lucide-react";
-import { useApp } from "../../context/AppContext";
+import { usePredictions, useBusinesses, yearsOf } from "../../data/api";
+import { usePeriod } from "../../hooks/usePeriod";
+import PeriodFilter from "../../components/ui/PeriodFilter";
+import DataTable from "../../components/ui/DataTable";
+import { useOpenBarangay } from "../../hooks/useOpenBarangay";
 import { useTheme } from "../../context/ThemeContext";
 import StatCard from "../../components/ui/StatCard";
 import { SkeletonPage } from "../../components/ui/Skeleton";
@@ -24,14 +28,6 @@ import {
 } from "recharts";
 
 const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
-
-const PROD_API_URL = "https://tax-predict.vercel.app";
-const API_URL =
-  (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) ||
-  process.env.REACT_APP_API_URL ||
-  (typeof window !== "undefined" && window.location.hostname !== "localhost"
-    ? ""
-    : "http://localhost:5000");
 
 const COLORS = {
   actual: "#4ade80",
@@ -244,17 +240,26 @@ function ChartDropdownCard({ title, subtitle, defaultOpen = false, children }) {
 }
 
 export default function AnalyticsPage() {
-  const { getAuthHeaders } = useApp();
   const { isDark } = useTheme();
 
-  const [predictions, setPredictions] = useState([]);
-  const [years, setYears] = useState([]);
-  const [year, setYear] = useState("");
-  const [quarter, setQuarter] = useState("SUMMARY");
+  // Shared with the other pages: downloaded once, filters kept in the address.
+  const predictionsRes = usePredictions();
+  const businessesRes = useBusinesses();
+  const predictions = predictionsRes.rows;
+  const period = usePeriod();
+  const openBarangay = useOpenBarangay();
 
-  const [loadingYears, setLoadingYears] = useState(true);
-  const [loadingPredictions, setLoadingPredictions] = useState(true);
-  const [error, setError] = useState(null);
+  const years = useMemo(() => {
+    const source = businessesRes.rows.length > 0 ? businessesRes.rows : predictions;
+    return yearsOf(source);
+  }, [businessesRes.rows, predictions]);
+
+  // This page always shows one year: the chosen one, or the latest.
+  const year = years.includes(Number(period.year)) ? Number(period.year) : years[0] || "";
+  const quarter = period.quarter === "ALL" ? "SUMMARY" : period.quarter;
+  const loadingYears = businessesRes.loading;
+  const loadingPredictions = predictionsRes.loading;
+  const error = predictionsRes.error;
 
   /* Discord Charcoal Grid, Axis & Tooltip Styles */
   const gridStroke = isDark ? "#3f4147" : "#cbd5e1";
@@ -295,108 +300,6 @@ export default function AnalyticsPage() {
   };
   const subtitleColor = isDark ? "#b5bac1" : "#64748b";
 
-  useEffect(() => {
-    const controller = new AbortController();
-
-    const fetchJsonWithFallback = async (path) => {
-      const headers = getAuthHeaders();
-      try {
-        const res = await fetch(`${API_URL}${path}`, {
-          signal: controller.signal,
-          headers,
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return await res.json();
-      } catch (err) {
-        if (err.name === "AbortError") throw err;
-        if (API_URL.includes("localhost")) {
-          const fallbackRes = await fetch(`${PROD_API_URL}${path}`, {
-            signal: controller.signal,
-            headers,
-          });
-          if (!fallbackRes.ok) throw new Error(`HTTP ${fallbackRes.status}`);
-          return await fallbackRes.json();
-        }
-        throw err;
-      }
-    };
-
-    const fetchAnalyticsData = async () => {
-      setLoadingYears(true);
-      setLoadingPredictions(true);
-      setError(null);
-
-      try {
-        const [businessesResult, predictionsResult] = await Promise.allSettled([
-          fetchJsonWithFallback("/api/businesses"),
-          fetchJsonWithFallback("/api/predictions?page=1&limit=10000"),
-        ]);
-
-        if (
-          predictionsResult.status === "rejected" &&
-          predictionsResult.reason?.name === "AbortError"
-        ) {
-          return;
-        }
-
-        const predictionRows =
-          predictionsResult.status === "fulfilled"
-            ? predictionsResult.value?.rows ||
-              predictionsResult.value?.predictions ||
-              []
-            : [];
-
-        const businessRows =
-          businessesResult.status === "fulfilled"
-            ? businessesResult.value?.rows || []
-            : [];
-
-        if (
-          predictionsResult.status === "rejected" &&
-          businessesResult.status === "rejected"
-        ) {
-          throw predictionsResult.reason;
-        }
-
-        setPredictions(predictionRows);
-
-        const combinedYearSource =
-          businessRows.length > 0 ? businessRows : predictionRows;
-
-        const uniqueYears = [
-          ...new Set(
-            combinedYearSource
-              .map((row) => Number(row.year))
-              .filter((value) => !Number.isNaN(value) && value > 0)
-          ),
-        ].sort((a, b) => b - a);
-
-        setYears(uniqueYears);
-
-        if (uniqueYears.length > 0) {
-          setYear((currentYear) => {
-            if (currentYear && uniqueYears.includes(Number(currentYear))) {
-              return Number(currentYear);
-            }
-            return uniqueYears[0];
-          });
-        }
-      } catch (err) {
-        if (err.name !== "AbortError") {
-          console.error("Analytics fetch error:", err);
-          setError("Could not load analytics data.");
-          setPredictions([]);
-        }
-      } finally {
-        setLoadingYears(false);
-        setLoadingPredictions(false);
-      }
-    };
-
-    fetchAnalyticsData();
-
-    return () => controller.abort();
-  }, []);
 
   const yearPredictions = useMemo(() => {
     return predictions.filter(
@@ -487,6 +390,55 @@ export default function AnalyticsPage() {
   }, [activePredictions]);
 
   const periodText = quarter === "SUMMARY" ? `${year}` : `${quarter} ${year}`;
+
+  // Same period one year earlier, for the "vs last year" change on the cards.
+  const previous = useMemo(() => {
+    const prevYear = Number(year) - 1;
+    const rows = predictions.filter(
+      (p) => Number(p.year) === prevYear && (quarter === "SUMMARY" || p.quarter === quarter)
+    );
+    const sum = (field) => rows.reduce((t, p) => t + toNumber(p[field]), 0);
+    return {
+      label: `vs ${quarter === "SUMMARY" ? prevYear : `${quarter} ${prevYear}`}`,
+      hasData: rows.length > 0,
+      actual: sum("actual_collected"),
+      forecast: sum("forecasted_revenue"),
+      gap: sum("actual_tax_gap"),
+    };
+  }, [predictions, year, quarter]);
+
+  const changeFrom = (now, before) =>
+    previous.hasData && before > 0 ? ((now - before) / before) * 100 : null;
+
+  // Forecast vs. actual for every period on record, oldest first.
+  const accuracyByPeriod = useMemo(() => {
+    const groups = {};
+    predictions.forEach((p) => {
+      const key = `${p.year}-${String(p.quarter).toUpperCase()}`;
+      if (!groups[key]) groups[key] = { key, year: Number(p.year), quarter: String(p.quarter).toUpperCase(), forecast: 0, actual: 0 };
+      groups[key].forecast += toNumber(p.forecasted_revenue);
+      groups[key].actual += toNumber(p.actual_collected);
+    });
+    return Object.values(groups)
+      .filter((g) => g.forecast > 0)
+      .map((g) => ({
+        ...g,
+        period: `${g.quarter} ${g.year}`,
+        accuracy: Math.max(0, 100 - (Math.abs(g.forecast - g.actual) / g.forecast) * 100),
+        difference: g.actual - g.forecast,
+      }))
+      .sort((a, b) => a.year - b.year || a.quarter.localeCompare(b.quarter));
+  }, [predictions]);
+
+  const averageAccuracy =
+    accuracyByPeriod.length > 0
+      ? accuracyByPeriod.reduce((t, g) => t + g.accuracy, 0) / accuracyByPeriod.length
+      : null;
+
+  const barangayColumns = (extra) => [
+    { key: "barangay", label: "Barangay", bold: true },
+    ...extra,
+  ];
 
   const selectedYearRevenueTrend = useMemo(() => {
     const quarterSeries = QUARTERS.map((q) => {
@@ -602,91 +554,16 @@ export default function AnalyticsPage() {
         position: "relative",
       }}
     >
-      {/* FILTERS (SINGLE THEME BUTTON REMAINS IN GLOBAL TOPBAR) */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "24px",
-          marginBottom: 18,
-          flexWrap: "wrap",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "8px",
-          }}
-        >
-          <label
-            style={{
-              fontWeight: 600,
-              color: "var(--tp-text)",
-            }}
-          >
-            Year:
-          </label>
-
-          <select
-            value={year}
-            onChange={(event) => {
-              setYear(Number(event.target.value));
-              setQuarter("SUMMARY");
-            }}
-            disabled={loadingYears || years.length === 0}
-            style={{
-              padding: "6px 10px",
-              borderRadius: 6,
-              border: "1px solid var(--tp-border-input)",
-              background: "var(--tp-input)",
-              color: "var(--tp-text)",
-              cursor: "pointer",
-            }}
-          >
-            {years.map((selectedYear) => (
-              <option key={selectedYear} value={selectedYear}>
-                {selectedYear}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "8px",
-            flexWrap: "wrap",
-          }}
-        >
-          {["SUMMARY", ...QUARTERS].map((buttonQuarter) => {
-            const active = quarter === buttonQuarter;
-
-            return (
-              <button
-                key={buttonQuarter}
-                onClick={() => setQuarter(buttonQuarter)}
-                style={{
-                  padding: "6px 12px",
-                  borderRadius: 6,
-                  border: "1px solid var(--tp-border-input)",
-                  background: active
-                    ? "var(--tp-accent)"
-                    : "var(--tp-control)",
-                  color: active
-                    ? "#ffffff"
-                    : "var(--tp-text-2)",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                {buttonQuarter === "SUMMARY" ? "All" : buttonQuarter}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      {/* FILTERS (shared with the other pages) */}
+      <PeriodFilter
+        years={years}
+        year={String(year)}
+        quarter={period.quarter}
+        allowAllYears={false}
+        onYear={(y) => period.setPeriod({ year: y, quarter: "ALL" })}
+        onQuarter={period.setQuarter}
+        disabled={loadingYears && years.length === 0}
+      />
 
       {/* ERROR */}
       {error && <InlineAlert type="error" style={{ marginBottom: 16 }}>{error}</InlineAlert>}
@@ -705,6 +582,7 @@ export default function AnalyticsPage() {
               value={formatPesoCompact(actualRevenue)}
               valueTitle={formatPeso(actualRevenue)}
               hint={quarter === "SUMMARY" ? `Annual actual — ${year}` : `Actual collections — ${quarter} ${year}`}
+              trend={{ change: changeFrom(actualRevenue, previous.actual), goodWhenUp: true, label: previous.label }}
               detailsTitle="Actual Revenue Breakdown"
               detailsSubtitle={`Collections by quarter and barangay · ${periodText}`}
               details={() => (
@@ -737,30 +615,26 @@ export default function AnalyticsPage() {
                     </>
                   )}
                   <div className="section-title" style={{ fontSize: 13 }}>By Barangay</div>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Barangay</th>
-                        <th className="tp-num">Actual Collected</th>
-                        <th className="tp-num">Share</th>
-                        <th className="tp-num">Records</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {[...byBarangay]
-                        .sort((a, b) => b.collected - a.collected)
-                        .map((r) => (
-                          <tr key={r.barangay}>
-                            <td style={{ fontWeight: 600 }}>{r.barangay}</td>
-                            <td className="tp-num">{formatPeso(r.collected)}</td>
-                            <td className="tp-num">
-                              {actualRevenue > 0 ? formatPercent((r.collected / actualRevenue) * 100) : "0.0%"}
-                            </td>
-                            <td className="tp-num">{formatCount(r.count)}</td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
+                  <DataTable
+                    rows={byBarangay}
+                    rowKey="barangay"
+                    searchKeys={["barangay"]}
+                    searchPlaceholder="Search barangay…"
+                    defaultSort={{ key: "collected", dir: "desc" }}
+                    onRowClick={(r) => openBarangay(r.barangay)}
+                    rowTitle={(r) => `Open ${r.barangay} profile`}
+                    columns={barangayColumns([
+                      { key: "collected", label: "Actual Collected", num: true, render: (r) => formatPeso(r.collected) },
+                      {
+                        key: "share",
+                        label: "Share",
+                        num: true,
+                        sortValue: (r) => r.collected,
+                        render: (r) => (actualRevenue > 0 ? formatPercent((r.collected / actualRevenue) * 100) : "0.0%"),
+                      },
+                      { key: "count", label: "Records", num: true, render: (r) => formatCount(r.count) },
+                    ])}
+                  />
                 </>
               )}
             />
@@ -772,44 +646,44 @@ export default function AnalyticsPage() {
               value={formatPesoCompact(forecastRevenue)}
               valueTitle={formatPeso(forecastRevenue)}
               hint={quarter === "SUMMARY" ? `Annual forecast — ${year}` : `Forecast — ${quarter} ${year}`}
+              trend={{ change: changeFrom(forecastRevenue, previous.forecast), goodWhenUp: true, label: previous.label }}
               detailsTitle="Forecast vs. Actual by Barangay"
               detailsSubtitle={`ML forecast compared with actual collections · ${periodText}`}
               details={() => (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Barangay</th>
-                      <th className="tp-num">Forecast</th>
-                      <th className="tp-num">Actual</th>
-                      <th className="tp-num">Difference</th>
-                      <th className="tp-num">Collection Rate</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...byBarangay]
-                      .sort((a, b) => b.forecast - a.forecast)
-                      .map((r) => {
+                <DataTable
+                  rows={byBarangay}
+                  rowKey="barangay"
+                  searchKeys={["barangay"]}
+                  searchPlaceholder="Search barangay…"
+                  defaultSort={{ key: "forecast", dir: "desc" }}
+                  onRowClick={(r) => openBarangay(r.barangay)}
+                  rowTitle={(r) => `Open ${r.barangay} profile`}
+                  columns={barangayColumns([
+                    { key: "forecast", label: "Forecast", num: true, render: (r) => formatPeso(r.forecast) },
+                    { key: "collected", label: "Actual", num: true, render: (r) => formatPeso(r.collected) },
+                    {
+                      key: "difference",
+                      label: "Difference",
+                      num: true,
+                      sortValue: (r) => r.collected - r.forecast,
+                      style: (r) => ({
+                        color: r.collected - r.forecast < 0 ? "var(--tp-danger-text)" : "var(--tp-success-text)",
+                        fontWeight: 600,
+                      }),
+                      render: (r) => {
                         const diff = r.collected - r.forecast;
-                        return (
-                          <tr key={r.barangay}>
-                            <td style={{ fontWeight: 600 }}>{r.barangay}</td>
-                            <td className="tp-num">{formatPeso(r.forecast)}</td>
-                            <td className="tp-num">{formatPeso(r.collected)}</td>
-                            <td
-                              className="tp-num"
-                              style={{ color: diff < 0 ? "var(--tp-danger-text)" : "var(--tp-success-text)", fontWeight: 600 }}
-                            >
-                              {diff < 0 ? "−" : "+"}
-                              {formatPeso(Math.abs(diff))}
-                            </td>
-                            <td className="tp-num">
-                              {r.forecast > 0 ? formatPercent((r.collected / r.forecast) * 100) : "—"}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                  </tbody>
-                </table>
+                        return `${diff < 0 ? "−" : "+"}${formatPeso(Math.abs(diff))}`;
+                      },
+                    },
+                    {
+                      key: "rate",
+                      label: "Collection Rate",
+                      num: true,
+                      sortValue: (r) => (r.forecast > 0 ? r.collected / r.forecast : null),
+                      render: (r) => (r.forecast > 0 ? formatPercent((r.collected / r.forecast) * 100) : "—"),
+                    },
+                  ])}
+                />
               )}
             />
 
@@ -820,6 +694,7 @@ export default function AnalyticsPage() {
               value={formatPesoCompact(totalGap)}
               valueTitle={formatPeso(totalGap)}
               hint={quarter === "SUMMARY" ? `Annual gap — ${year}` : `${quarter} potential shortfall`}
+              trend={{ change: changeFrom(totalGap, previous.gap), goodWhenUp: false, label: previous.label }}
               detailsTitle="Where the Tax Gap Is"
               detailsSubtitle={`Expected tax minus actual collections · ${periodText}`}
               details={() => (
@@ -847,31 +722,32 @@ export default function AnalyticsPage() {
                       ))}
                     </tbody>
                   </table>
-                  <div className="section-title" style={{ fontSize: 13 }}>By Barangay (largest gap first)</div>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Barangay</th>
-                        <th className="tp-num">Tax Gap</th>
-                        <th className="tp-num">Share of Gap</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {[...byBarangay]
-                        .sort((a, b) => b.gap - a.gap)
-                        .map((r) => (
-                          <tr key={r.barangay}>
-                            <td style={{ fontWeight: 600 }}>{r.barangay}</td>
-                            <td className="tp-num" style={{ color: "var(--tp-danger-text)", fontWeight: 600 }}>
-                              {formatPeso(r.gap)}
-                            </td>
-                            <td className="tp-num">
-                              {totalGap > 0 ? formatPercent((r.gap / totalGap) * 100) : "0.0%"}
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
+                  <div className="section-title" style={{ fontSize: 13 }}>By Barangay</div>
+                  <DataTable
+                    rows={byBarangay}
+                    rowKey="barangay"
+                    searchKeys={["barangay"]}
+                    searchPlaceholder="Search barangay…"
+                    defaultSort={{ key: "gap", dir: "desc" }}
+                    onRowClick={(r) => openBarangay(r.barangay)}
+                    rowTitle={(r) => `Open ${r.barangay} profile`}
+                    columns={barangayColumns([
+                      {
+                        key: "gap",
+                        label: "Tax Gap",
+                        num: true,
+                        style: () => ({ color: "var(--tp-danger-text)", fontWeight: 600 }),
+                        render: (r) => formatPeso(r.gap),
+                      },
+                      {
+                        key: "gapShare",
+                        label: "Share of Gap",
+                        num: true,
+                        sortValue: (r) => r.gap,
+                        render: (r) => (totalGap > 0 ? formatPercent((r.gap / totalGap) * 100) : "0.0%"),
+                      },
+                    ])}
+                  />
                 </>
               )}
             />
@@ -1374,6 +1250,58 @@ export default function AnalyticsPage() {
                 )}
               </ChartDropdownCard>
             </>
+          )}
+
+          {/* FORECAST ACCURACY: how close forecasts came to actual collections */}
+          {accuracyByPeriod.length > 0 && (
+            <ChartDropdownCard
+              title={`Forecast Accuracy — ${averageAccuracy !== null ? formatPercent(averageAccuracy) : "—"} average`}
+              subtitle="How close each period's forecast came to what was actually collected (100% = exact)"
+            >
+              <ResponsiveContainer width="100%" height={260}>
+                <LineChart data={accuracyByPeriod}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                  <XAxis dataKey="period" tick={axisTickStyle} stroke={axisStroke} />
+                  <YAxis domain={[0, 100]} tick={axisTickStyle} stroke={axisStroke} unit="%" />
+                  <Tooltip
+                    contentStyle={tooltipContentStyle}
+                    labelStyle={tooltipLabelStyle}
+                    formatter={(value) => [formatPercent(value), "Accuracy"]}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="accuracy"
+                    name="Accuracy"
+                    stroke={isDark ? "#a5b4fc" : "#4f46e5"}
+                    strokeWidth={3}
+                    dot={{ r: 4 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+              <div style={{ marginTop: 16 }}>
+                <DataTable
+                  rows={accuracyByPeriod}
+                  rowKey="key"
+                  defaultSort={{ key: "key", dir: "desc" }}
+                  columns={[
+                    { key: "key", label: "Period", bold: true, render: (r) => r.period },
+                    { key: "forecast", label: "Forecast", num: true, render: (r) => formatPeso(r.forecast) },
+                    { key: "actual", label: "Actual", num: true, render: (r) => formatPeso(r.actual) },
+                    {
+                      key: "difference",
+                      label: "Difference",
+                      num: true,
+                      style: (r) => ({
+                        color: r.difference < 0 ? "var(--tp-danger-text)" : "var(--tp-success-text)",
+                        fontWeight: 600,
+                      }),
+                      render: (r) => `${r.difference < 0 ? "−" : "+"}${formatPeso(Math.abs(r.difference))}`,
+                    },
+                    { key: "accuracy", label: "Accuracy", num: true, render: (r) => formatPercent(r.accuracy) },
+                  ]}
+                />
+              </div>
+            </ChartDropdownCard>
           )}
         </>
       )}

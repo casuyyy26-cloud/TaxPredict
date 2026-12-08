@@ -11,6 +11,7 @@ import {
   Info,
   Eye,
   KeyRound,
+  History,
   Menu,
   X,
 } from 'lucide-react';
@@ -18,6 +19,8 @@ import {
 import { useApp } from '../../context/AppContext';
 import { ThemeToggleButton } from '../../context/ThemeContext';
 import { SkeletonPage } from '../../components/ui/Skeleton';
+import { useApiData } from '../../data/api';
+import { displayBarangay } from '../../utils/barangay';
 
 import AnalyticsPage from './AnalyticsPage';
 import BarangaysPage from './BarangaysPage';
@@ -26,6 +29,8 @@ import ResultExportPage from './ResultExportPage';
 import Create_Signup_Admin from '../Admin/Create_Signup_Admin';
 import AboutUsPage from './AboutUsPage';
 import ChangePasswordPage from './ChangePasswordPage';
+import BarangayProfilePage from './BarangayProfilePage';
+import ActivityLogPage from './ActivityLogPage';
 // Loaded on first visit: the map library and boundary data are large.
 const CabuyaoheatmapPage = lazy(() => import('../HeatMap/CabuyaoheatmapPage'));
 
@@ -40,6 +45,7 @@ const NAV = [
   { id: 'heatmap', label: 'Cabuyao Heatmap', icon: Map, path: '/heatmap' },
   { id: 'reports', label: 'Reports & Export', icon: FileOutput, path: '/reports' },
   { id: 'personnel', label: 'Manage Personnel', icon: Users, path: '/personnel' },
+  { id: 'activity', label: 'Activity Log', icon: History, path: '/activity' },
   { id: 'about', label: 'About Us', icon: Info, path: '/about' },
 ];
 
@@ -72,11 +78,22 @@ export default function LguLayout() {
   // Work out the page from the address. Unknown addresses, and pages this
   // account cannot open, go to the first page it can.
   const path = location.pathname.replace(/\/+$/, '') || '/';
-  const current =
-    path === ACCOUNT_TAB.path && !isViewer
-      ? ACCOUNT_TAB
-      : visibleNav.find((item) => item.path === path) || null;
+  // Barangay profiles: /barangay/<name>, open to anyone who can see analytics or the map.
+  const barangayMatch = path.match(/^\/barangay\/(.+)$/);
+  const barangayName = barangayMatch ? decodeURIComponent(barangayMatch[1]) : null;
+  const canSeeBarangays = canAccessPage('analytics') || canAccessPage('heatmap');
+  const current = useMemo(() => {
+    if (barangayName && canSeeBarangays) {
+      return { id: 'barangay', label: `${displayBarangay(barangayName)} · Barangay Profile` };
+    }
+    if (path === ACCOUNT_TAB.path && !isViewer) return ACCOUNT_TAB;
+    return visibleNav.find((item) => item.path === path) || null;
+  }, [barangayName, canSeeBarangays, path, isViewer, visibleNav]);
   const tab = current?.id;
+
+  // "Data updated …" in the top bar.
+  const { data: dataStatus } = useApiData('/api/data-status');
+  const updatedAt = dataStatus?.predictions_updated_at || dataStatus?.data_uploaded_at;
 
   useEffect(() => {
     if (!current && visibleNav.length > 0) {
@@ -147,7 +164,7 @@ export default function LguLayout() {
           {visibleNav.map(({ id, label, icon: Icon, path: to }) => (
             <NavLink
               key={id}
-              to={to}
+              to={{ pathname: to, search: location.search }}
               title={label}
               className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
             >
@@ -204,6 +221,11 @@ export default function LguLayout() {
             <h1 className="topbar-title">{current?.label}</h1>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            {updatedAt && (
+              <span className="data-status" title={`Predictions last generated ${new Date(updatedAt).toLocaleString('en-PH')}`}>
+                Data updated {timeAgo(updatedAt)}
+              </span>
+            )}
             <ThemeToggleButton />
 
             {isViewer && (
@@ -221,9 +243,11 @@ export default function LguLayout() {
           {tab === 'districts' && <BarangaysPage readOnly={isViewer} />}
           {tab === 'ingestion' && !isViewer && (
             <DataIngestionPage
-              onVisualize={() => {
-                if (canAccessPage('analytics')) navigate('/analytics');
-              }}
+              onVisualize={
+                canAccessPage('analytics')
+                  ? () => navigate({ pathname: '/analytics', search: location.search })
+                  : undefined
+              }
             />
           )}
           {tab === 'heatmap' && (
@@ -235,8 +259,23 @@ export default function LguLayout() {
           {tab === 'personnel' && <Create_Signup_Admin embedded />}
           {tab === 'about' && <AboutUsPage />}
           {tab === ACCOUNT_TAB.id && <ChangePasswordPage />}
+          {tab === 'activity' && <ActivityLogPage />}
+          {tab === 'barangay' && <BarangayProfilePage key={barangayName} name={barangayName} />}
         </main>
       </div>
     </div>
   );
+}
+
+function timeAgo(iso) {
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return '';
+  const minutes = Math.round((Date.now() - then) / 60000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days} day${days === 1 ? '' : 's'} ago`;
+  return `on ${new Date(iso).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })}`;
 }

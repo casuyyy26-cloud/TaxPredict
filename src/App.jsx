@@ -2,6 +2,7 @@ import "./dark-mode.css";
 import "./styles/ui.css";
 import { useEffect } from "react";
 import { BrowserRouter } from "react-router-dom";
+import { invalidateData } from "./data/api";
 import { AppProvider, useApp } from "./context/AppContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { FeedbackProvider } from "./components/ui/Feedback";
@@ -20,6 +21,11 @@ function Screens() {
   const { screen, currentUser } = useApp();
 
   // Signed-in pages set their own title in LguLayout.
+  // Forget cached data when signed out, so the next account starts fresh.
+  useEffect(() => {
+    if (!currentUser) invalidateData();
+  }, [currentUser]);
+
   useEffect(() => {
     if (!currentUser) document.title = SCREEN_TITLES[screen] || SCREEN_TITLES.login;
   }, [screen, currentUser]);
