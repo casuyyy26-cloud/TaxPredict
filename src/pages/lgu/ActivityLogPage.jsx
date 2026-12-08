@@ -80,7 +80,7 @@ export default function ActivityLogPage() {
           rows={shown}
           rowKey="id"
           searchKeys={["actor", "action", "details"]}
-          searchPlaceholder="Search name, action or details…"
+          searchPlaceholder="Search activity…"
           defaultSort={{ key: "occurred_at", dir: "desc" }}
           emptyText="No activity recorded yet. Entries appear as people sign in, upload data and manage accounts."
           toolbar={

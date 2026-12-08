@@ -5,6 +5,7 @@ import { usePeriod } from "../../hooks/usePeriod";
 import PeriodFilter from "../../components/ui/PeriodFilter";
 import DataTable from "../../components/ui/DataTable";
 import { useOpenBarangay } from "../../hooks/useOpenBarangay";
+import { displayBarangay } from "../../utils/barangay";
 import { useTheme } from "../../context/ThemeContext";
 import StatCard from "../../components/ui/StatCard";
 import { SkeletonPage } from "../../components/ui/Skeleton";
@@ -436,7 +437,7 @@ export default function AnalyticsPage() {
       : null;
 
   const barangayColumns = (extra) => [
-    { key: "barangay", label: "Barangay", bold: true },
+    { key: "barangay", label: "Barangay", bold: true, render: (r) => displayBarangay(r.barangay) },
     ...extra,
   ];
 

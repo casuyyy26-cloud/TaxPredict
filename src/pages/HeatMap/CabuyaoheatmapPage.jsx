@@ -542,12 +542,13 @@ export default function CabuyaoheatmapPage() {
             _key: key,
             _status: status,
             _fill2D: isSelected ? "#60a5fa" : color.fill,
-            _fill3D: isSelected ? "#5865f2" : color.extrusion,
+            // 3D shapes can't vary opacity per barangay, so ones hidden by
+            // the status filter turn gray (and stay low) instead.
+            _fill3D: isSelected ? "#5865f2" : matchesFilter ? color.extrusion : "#94a3b8",
             _borderColor: isSelected ? "#5865f2" : color.border,
             _height: viewMode === "extruded" ? computed3DHeight : 0,
             // Lighter over terrain, so hillshade and buildings show through.
             _opacity2D: matchesFilter ? (viewMode === "terrain" ? 0.5 : 0.65) : 0.15,
-            _opacity3D: matchesFilter ? 0.88 : 0.18,
             _lineWidth: isSelected ? 3.5 : 2,
           },
         };
@@ -791,7 +792,7 @@ export default function CabuyaoheatmapPage() {
           ],
           "fill-extrusion-height": ["get", "_height"],
           "fill-extrusion-base": 0,
-          "fill-extrusion-opacity": ["get", "_opacity3D"],
+          "fill-extrusion-opacity": 0.88,
           "fill-extrusion-vertical-gradient": true,
         },
       });

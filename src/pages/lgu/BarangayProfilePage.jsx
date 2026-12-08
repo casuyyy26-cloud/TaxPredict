@@ -231,7 +231,7 @@ export default function BarangayProfilePage({ name }) {
             </ResponsiveContainer>
           </div>
 
-          <div className="stack-on-narrow" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginBottom: 20 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 20, marginBottom: 20 }}>
             <div className="card">
               <div className="section-title">By Business Size · {label}</div>
               <DataTable rows={bySize} rowKey="key" defaultSort={{ key: "gap", dir: "desc" }} columns={groupColumns("Size")} />

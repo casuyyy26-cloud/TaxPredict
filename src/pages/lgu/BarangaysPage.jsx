@@ -6,7 +6,8 @@ import { InlineAlert } from "../../components/ui/Feedback";
 import PeriodFilter from "../../components/ui/PeriodFilter";
 import DataTable from "../../components/ui/DataTable";
 import { useApiData, useBusinesses, yearsOf } from "../../data/api";
-import { usePeriod } from "../../hooks/usePeriod";
+import { usePeriod, periodLabel as describePeriod } from "../../hooks/usePeriod";
+import { displayBarangay } from "../../utils/barangay";
 import { useOpenBarangay } from "../../hooks/useOpenBarangay";
 import {
   formatPesoFromMillions,
@@ -81,7 +82,7 @@ export default function DistrictsPage() {
   const loadError = districtsRes.error;
 
   const openRow = (d) => openBarangay(d.barangay);
-  const rowTitle = (d) => `Open ${d.barangay} profile`;
+  const rowTitle = (d) => `Open ${displayBarangay(d.barangay)} profile`;
   const num = (v) => Number(v || 0);
 
   // ============================================================
@@ -94,10 +95,7 @@ export default function DistrictsPage() {
     ? districts.reduce((sum, d) => sum + Number(d.performance_score || 0), 0) / districts.length
     : 0;
 
-  let periodLabel = "Overall";
-  if (year !== "ALL" && quarter !== "ALL") periodLabel = `${year} ${quarter}`;
-  else if (year !== "ALL") periodLabel = `${year} — All Quarters`;
-  else if (quarter !== "ALL") periodLabel = `${quarter} — All Years`;
+  const periodLabel = describePeriod(year, quarter);
 
   // ============================================================
   // DETAIL POPUPS FOR THE SUMMARY CARDS
@@ -135,7 +133,7 @@ export default function DistrictsPage() {
           onRowClick={openRow}
           rowTitle={rowTitle}
           columns={[
-            { key: "barangay", label: "Barangay", bold: true },
+            { key: "barangay", label: "Barangay", bold: true, render: (d) => displayBarangay(d.barangay) },
             { key: "actual_collected", label: "Collected", num: true, sortValue: (d) => num(d.actual_collected), render: (d) => formatPesoExactFromMillions(d.actual_collected) },
             { key: "forecasted_revenue", label: "ML Target", num: true, sortValue: (d) => num(d.forecasted_revenue), render: (d) => formatPesoExactFromMillions(d.forecasted_revenue) },
             { key: "rate", label: "Collection Rate", sortValue: collectionRate, render: (d) => <RateBar pct={collectionRate(d)} /> },
@@ -162,7 +160,7 @@ export default function DistrictsPage() {
       onRowClick={openRow}
       rowTitle={rowTitle}
       columns={[
-        { key: "barangay", label: "Barangay", bold: true },
+        { key: "barangay", label: "Barangay", bold: true, render: (d) => displayBarangay(d.barangay) },
         { key: "businesses", label: "Registered Businesses", num: true, sortValue: (d) => num(d.businesses), render: (d) => formatCount(d.businesses) },
         {
           key: "share",
@@ -217,7 +215,7 @@ export default function DistrictsPage() {
           onRowClick={openRow}
           rowTitle={rowTitle}
           columns={[
-            { key: "barangay", label: "Barangay", bold: true },
+            { key: "barangay", label: "Barangay", bold: true, render: (d) => displayBarangay(d.barangay) },
             {
               key: "performance_score",
               label: "Compliance",
@@ -369,7 +367,7 @@ export default function DistrictsPage() {
               rowTitle={rowTitle}
               emptyText="No district data available for this selection."
               columns={[
-                { key: "barangay", label: "District", bold: true },
+                { key: "barangay", label: "District", bold: true, render: (d) => displayBarangay(d.barangay) },
                 { key: "businesses", label: "Businesses", num: true, sortValue: (d) => num(d.businesses), render: (d) => formatCount(d.businesses) },
                 {
                   key: "actual_collected",
