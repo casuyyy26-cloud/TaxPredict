@@ -248,8 +248,8 @@ def get_engine():
 # ROLE & PERMISSION DEFAULTS (HEAD OF OFFICE, PERSONNEL, VIEWER)
 # ------------------------------------------------------------------
 DEFAULT_ROLE_PERMISSIONS = {
-    "head_of_office": ["analytics", "districts", "ingestion", "heatmap", "reports", "personnel", "activity", "accounts", "about"],
-    "personnel": ["analytics", "districts", "ingestion", "heatmap", "reports", "about"],
+    "head_of_office": ["analytics", "districts", "ingestion", "heatmap", "reports", "inspections", "lookup", "personnel", "activity", "accounts", "about"],
+    "personnel": ["analytics", "districts", "ingestion", "heatmap", "reports", "inspections", "lookup", "about"],
     "viewer": ["analytics", "heatmap", "about"],
 }
 
@@ -1184,7 +1184,9 @@ def get_businesses_stats_summary():
         return _error(e)
 
 
-def _upsert_businesses(rows):
+def _upsert_businesses(rows, batch_id=None):
+    """Insert or update business records. With a batch_id, the previous
+    version of every touched record is kept so the upload can be undone."""
     skipped = []
     valid_rows = []
 
@@ -1202,6 +1204,8 @@ def _upsert_businesses(rows):
         for i in range(0, len(valid_rows), chunk_size):
             chunk = valid_rows[i:i + chunk_size]
             with get_engine().begin() as conn:
+                if batch_id is not None:
+                    _backup_rows(conn, batch_id, chunk)
                 conn.execute(text("""
                     INSERT INTO businesses (
                         business_id, business_size, business_category, barangay,
@@ -1225,6 +1229,360 @@ def _upsert_businesses(rows):
     return inserted, skipped
 
 
+# ------------------------------------------------------------------
+# UPLOAD HISTORY: each upload is a batch that can be undone.
+# Before records are overwritten their previous values are kept in
+# upload_backups (previous = NULL means the record was new).
+# ------------------------------------------------------------------
+_uploads_ready = False
+
+
+def _ensure_upload_tables(conn):
+    global _uploads_ready
+    if _uploads_ready:
+        return
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS upload_batches (
+            id BIGSERIAL PRIMARY KEY,
+            uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            user_id BIGINT,
+            actor TEXT,
+            filename TEXT,
+            rows_saved INTEGER DEFAULT 0,
+            rows_new INTEGER DEFAULT 0,
+            rows_updated INTEGER DEFAULT 0,
+            undone_at TIMESTAMPTZ,
+            undone_by TEXT
+        )
+    """))
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS upload_backups (
+            batch_id BIGINT NOT NULL REFERENCES upload_batches(id) ON DELETE CASCADE,
+            business_id TEXT NOT NULL,
+            year INTEGER NOT NULL,
+            quarter TEXT NOT NULL,
+            previous JSONB,
+            PRIMARY KEY (batch_id, business_id, year, quarter)
+        )
+    """))
+    _uploads_ready = True
+
+
+def _start_upload_batch(filename):
+    auth = getattr(g, "auth", None) or {}
+    with get_engine().begin() as conn:
+        _ensure_upload_tables(conn)
+        actor = _actor_name(conn, auth.get("uid")) or "Unknown"
+        return conn.execute(
+            text("INSERT INTO upload_batches (user_id, actor, filename) VALUES (:uid, :actor, :fn) RETURNING id"),
+            {"uid": auth.get("uid"), "actor": actor, "fn": filename},
+        ).scalar()
+
+
+def _backup_rows(conn, batch_id, chunk):
+    keys = {(str(r["business_id"]), int(r["year"]), str(r["quarter"])) for r in chunk}
+    ids = [k[0] for k in keys]
+    years = [k[1] for k in keys]
+    quarters = [k[2] for k in keys]
+    existing = conn.execute(
+        text("""
+            SELECT b.* FROM businesses b
+            JOIN unnest(CAST(:ids AS TEXT[]), CAST(:years AS INTEGER[]), CAST(:quarters AS TEXT[]))
+                 AS k(business_id, year, quarter)
+              ON CAST(b.business_id AS TEXT) = k.business_id AND b.year = k.year AND CAST(b.quarter AS TEXT) = k.quarter
+        """),
+        {"ids": ids, "years": years, "quarters": quarters},
+    ).mappings().all()
+    previous = {}
+    for row in existing:
+        data = {k: (float(v) if hasattr(v, "is_finite") else v) for k, v in dict(row).items()
+                if k in ("business_size", "business_category", "barangay", "official_tax_due", "tax_paid", "compliance_status")}
+        previous[(str(row["business_id"]), int(row["year"]), str(row["quarter"]))] = json.dumps(data, default=str)
+    conn.execute(
+        text("""
+            INSERT INTO upload_backups (batch_id, business_id, year, quarter, previous)
+            VALUES (:batch, :bid, :year, :quarter, CAST(:previous AS JSONB))
+            ON CONFLICT DO NOTHING
+        """),
+        [{"batch": batch_id, "bid": k[0], "year": k[1], "quarter": k[2], "previous": previous.get(k)} for k in keys],
+    )
+
+
+def _finish_upload_batch(batch_id, saved):
+    with get_engine().begin() as conn:
+        counts = conn.execute(
+            text("""
+                SELECT COUNT(*) FILTER (WHERE previous IS NULL) AS new_rows,
+                       COUNT(*) FILTER (WHERE previous IS NOT NULL) AS updated_rows
+                FROM upload_backups WHERE batch_id = :b
+            """),
+            {"b": batch_id},
+        ).mappings().first()
+        conn.execute(
+            text("UPDATE upload_batches SET rows_saved = :s, rows_new = :n, rows_updated = :u WHERE id = :b"),
+            {"s": saved, "n": counts["new_rows"], "u": counts["updated_rows"], "b": batch_id},
+        )
+
+
+@app.route("/api/uploads", methods=["GET"])
+@require_role("personnel", page="ingestion")
+def list_uploads():
+    try:
+        with get_engine().begin() as conn:
+            _ensure_upload_tables(conn)
+            rows = conn.execute(text("""
+                SELECT id, uploaded_at, actor, filename, rows_saved, rows_new, rows_updated, undone_at, undone_by
+                FROM upload_batches ORDER BY uploaded_at DESC LIMIT 50
+            """)).mappings().all()
+        latest_active = next((r["id"] for r in rows if r["undone_at"] is None), None)
+        out = []
+        for r in rows:
+            d = dict(r)
+            for k in ("uploaded_at", "undone_at"):
+                d[k] = d[k].isoformat() if d[k] else None
+            d["can_undo"] = d["id"] == latest_active
+            out.append(d)
+        return jsonify({"status": "success", "uploads": out}), 200
+    except Exception as e:
+        return _error(e)
+
+
+@app.route("/api/uploads/<int:batch_id>/undo", methods=["POST"])
+@require_role("personnel", page="ingestion")
+def undo_upload(batch_id):
+    """Undo the most recent upload: remove records it added and restore
+    records it changed. Only the latest upload can be undone, so later
+    uploads are never silently reverted."""
+    try:
+        with get_engine().begin() as conn:
+            _ensure_upload_tables(conn)
+            latest = conn.execute(text(
+                "SELECT id FROM upload_batches WHERE undone_at IS NULL ORDER BY uploaded_at DESC LIMIT 1"
+            )).scalar()
+            if latest != batch_id:
+                return jsonify({"status": "error", "message": "Only the most recent upload can be undone."}), 409
+            backups = conn.execute(
+                text("SELECT business_id, year, quarter, previous FROM upload_backups WHERE batch_id = :b"),
+                {"b": batch_id},
+            ).mappings().all()
+            removed = restored = 0
+            for b in backups:
+                key = {"bid": b["business_id"], "year": b["year"], "quarter": b["quarter"]}
+                if b["previous"] is None:
+                    conn.execute(text(
+                        "DELETE FROM businesses WHERE business_id = :bid AND year = :year AND quarter = :quarter"
+                    ), key)
+                    removed += 1
+                else:
+                    prev = b["previous"] if isinstance(b["previous"], dict) else json.loads(b["previous"])
+                    conn.execute(text("""
+                        UPDATE businesses SET business_size = :business_size, business_category = :business_category,
+                            barangay = :barangay, official_tax_due = :official_tax_due, tax_paid = :tax_paid,
+                            compliance_status = :compliance_status
+                        WHERE business_id = :bid AND year = :year AND quarter = :quarter
+                    """), {**key, **{k: prev.get(k) for k in (
+                        "business_size", "business_category", "barangay", "official_tax_due", "tax_paid", "compliance_status")}})
+                    restored += 1
+            actor = _actor_name(conn, (getattr(g, "auth", None) or {}).get("uid")) or "Unknown"
+            conn.execute(
+                text("UPDATE upload_batches SET undone_at = NOW(), undone_by = :a WHERE id = :b"),
+                {"a": actor, "b": batch_id},
+            )
+        log_activity("Undid upload", f"Upload #{batch_id}: {removed:,} records removed, {restored:,} restored")
+        return jsonify({
+            "status": "success",
+            "message": f"Upload undone: {removed:,} records removed and {restored:,} restored. "
+                       "Generate predictions again so the reports match.",
+        }), 200
+    except Exception as e:
+        return _error(e)
+
+
+# ------------------------------------------------------------------
+# FIELD INSPECTIONS: follow-up status for businesses with a tax gap.
+# ------------------------------------------------------------------
+INSPECTION_STATUSES = ["NOT_VISITED", "VISITED_PAID", "VISITED_WILL_PAY", "VISITED_REFUSED", "CLOSED", "NOT_FOUND"]
+_inspections_ready = False
+
+
+def _ensure_inspections_table(conn):
+    global _inspections_ready
+    if _inspections_ready:
+        return
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS inspections (
+            business_id TEXT NOT NULL,
+            year INTEGER NOT NULL,
+            quarter TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'NOT_VISITED',
+            notes TEXT,
+            updated_by TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (business_id, year, quarter)
+        )
+    """))
+    _inspections_ready = True
+
+
+@app.route("/api/inspections", methods=["GET"])
+@require_role("personnel", page="inspections")
+def list_inspections():
+    try:
+        with get_engine().begin() as conn:
+            _ensure_inspections_table(conn)
+            rows = conn.execute(text(
+                "SELECT business_id, year, quarter, status, notes, updated_by, updated_at FROM inspections"
+            )).mappings().all()
+        return jsonify({"status": "success", "inspections": [
+            {**dict(r), "updated_at": r["updated_at"].isoformat() if r["updated_at"] else None} for r in rows
+        ]}), 200
+    except Exception as e:
+        return _error(e)
+
+
+@app.route("/api/inspections", methods=["PUT"])
+@require_role("personnel", page="inspections")
+def save_inspection():
+    try:
+        data = request.get_json(silent=True) or {}
+        business_id = str(data.get("business_id") or "").strip()
+        quarter = str(data.get("quarter") or "").strip().upper()
+        status = str(data.get("status") or "NOT_VISITED").strip().upper()
+        notes = (data.get("notes") or "").strip()[:1000]
+        try:
+            year = int(data.get("year"))
+        except (TypeError, ValueError):
+            year = None
+        if not business_id or not year or quarter not in ("Q1", "Q2", "Q3", "Q4"):
+            return jsonify({"status": "error", "message": "Business ID, year and quarter are required."}), 400
+        if status not in INSPECTION_STATUSES:
+            return jsonify({"status": "error", "message": "Unknown inspection status."}), 400
+        with get_engine().begin() as conn:
+            _ensure_inspections_table(conn)
+            actor = _actor_name(conn, g.auth.get("uid")) or "Unknown"
+            row = conn.execute(text("""
+                INSERT INTO inspections (business_id, year, quarter, status, notes, updated_by, updated_at)
+                VALUES (:bid, :year, :quarter, :status, :notes, :actor, NOW())
+                ON CONFLICT (business_id, year, quarter) DO UPDATE SET
+                    status = EXCLUDED.status, notes = EXCLUDED.notes,
+                    updated_by = EXCLUDED.updated_by, updated_at = NOW()
+                RETURNING business_id, year, quarter, status, notes, updated_by, updated_at
+            """), {"bid": business_id, "year": year, "quarter": quarter, "status": status,
+                   "notes": notes, "actor": actor}).mappings().first()
+        log_activity("Updated inspection", f"{business_id} ({quarter} {year}): {status.replace('_', ' ').lower()}"
+                     + (f" — {notes[:80]}" if notes else ""))
+        return jsonify({"status": "success", "inspection": {
+            **dict(row), "updated_at": row["updated_at"].isoformat()}}), 200
+    except Exception as e:
+        return _error(e)
+
+
+# ------------------------------------------------------------------
+# COLLECTION TARGETS: yearly goals for the city and, optionally, each barangay.
+# ------------------------------------------------------------------
+_targets_ready = False
+
+
+def _ensure_targets_table(conn):
+    global _targets_ready
+    if _targets_ready:
+        return
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS collection_targets (
+            year INTEGER NOT NULL,
+            scope TEXT NOT NULL,
+            amount NUMERIC(16, 2) NOT NULL,
+            updated_by TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (year, scope)
+        )
+    """))
+    _targets_ready = True
+
+
+@app.route("/api/targets", methods=["GET"])
+@require_role("viewer")
+def list_targets():
+    try:
+        with get_engine().begin() as conn:
+            _ensure_targets_table(conn)
+            rows = conn.execute(text(
+                "SELECT year, scope, amount, updated_by, updated_at FROM collection_targets ORDER BY year DESC, scope"
+            )).mappings().all()
+        return jsonify({"status": "success", "targets": [
+            {**dict(r), "amount": float(r["amount"]), "updated_at": r["updated_at"].isoformat() if r["updated_at"] else None}
+            for r in rows
+        ]}), 200
+    except Exception as e:
+        return _error(e)
+
+
+@app.route("/api/targets", methods=["PUT"])
+@require_role("head_of_office")
+def save_targets():
+    """Body: {"year": 2026, "targets": {"CITY": 300000000, "MAMATID": 20000000, ...}}.
+    An empty or zero amount removes that target."""
+    try:
+        data = request.get_json(silent=True) or {}
+        try:
+            year = int(data.get("year"))
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "message": "Choose a year."}), 400
+        targets = data.get("targets") or {}
+        if not isinstance(targets, dict):
+            return jsonify({"status": "error", "message": "Targets must be a list of amounts."}), 400
+        with get_engine().begin() as conn:
+            _ensure_targets_table(conn)
+            actor = _actor_name(conn, g.auth.get("uid")) or "Unknown"
+            saved = 0
+            for scope, amount in targets.items():
+                scope = str(scope).strip().upper()
+                try:
+                    value = float(amount) if amount not in (None, "") else 0.0
+                except (TypeError, ValueError):
+                    return jsonify({"status": "error", "message": f"The target for {scope} is not a number."}), 400
+                if value < 0:
+                    return jsonify({"status": "error", "message": "Targets can't be negative."}), 400
+                if value > 1e12:
+                    return jsonify({"status": "error", "message": f"The target for {scope.title()} is too large. Check the number of digits."}), 400
+                if value == 0:
+                    conn.execute(text("DELETE FROM collection_targets WHERE year = :y AND scope = :s"), {"y": year, "s": scope})
+                else:
+                    conn.execute(text("""
+                        INSERT INTO collection_targets (year, scope, amount, updated_by, updated_at)
+                        VALUES (:y, :s, :a, :by, NOW())
+                        ON CONFLICT (year, scope) DO UPDATE SET amount = EXCLUDED.amount,
+                            updated_by = EXCLUDED.updated_by, updated_at = NOW()
+                    """), {"y": year, "s": scope, "a": value, "by": actor})
+                    saved += 1
+        city = targets.get("CITY")
+        log_activity("Set collection targets", f"{year}: city target "
+                     + (f"₱{float(city):,.0f}" if city not in (None, "", 0) else "removed")
+                     + f", {max(0, saved - (1 if city else 0))} barangay target(s)")
+        return jsonify({"status": "success", "message": f"Targets for {year} saved."}), 200
+    except Exception as e:
+        return _error(e)
+
+
+# ------------------------------------------------------------------
+# SESSION RENEWAL: "Stay signed in" before the token expires.
+# ------------------------------------------------------------------
+@app.route("/api/session/refresh", methods=["POST"])
+@require_role("viewer")
+def refresh_session():
+    auth = g.auth
+    if auth["role"] == "viewer":
+        token = issue_token(0, "viewer", DEFAULT_ROLE_PERMISSIONS["viewer"])
+    else:
+        with get_engine().begin() as conn:
+            pk = _get_users_schema(conn)["pk"]
+            user = conn.execute(text(f"SELECT password_hash FROM users WHERE {pk} = :uid"),
+                                {"uid": auth.get("uid")}).mappings().first()
+            pages = _get_user_permissions(conn, auth.get("uid"), auth["role"])
+        token = issue_token(auth.get("uid"), auth["role"], pages, user["password_hash"])
+    return jsonify({"status": "success", "token": token, "expires_in": TOKEN_MAX_AGE_SECONDS}), 200
+
+
 @app.route("/api/businesses/import", methods=["POST"])
 @require_role("personnel", page="ingestion")
 def import_businesses():
@@ -1236,7 +1594,9 @@ def import_businesses():
         if not rows or not isinstance(rows, list):
             return jsonify({"message": "No business records found"}), 400
 
-        inserted, skipped = _upsert_businesses(rows)
+        batch_id = _start_upload_batch("JSON import")
+        inserted, skipped = _upsert_businesses(rows, batch_id)
+        _finish_upload_batch(batch_id, inserted)
         log_activity("Uploaded data", f"{inserted:,} records imported, {len(skipped):,} skipped")
 
         return jsonify({
@@ -1332,7 +1692,9 @@ def upload_businesses_file():
                     row[key] = float(row[key])
 
         print(">>> 4. Attempting database insert...")
-        inserted, skipped = _upsert_businesses(rows)
+        batch_id = _start_upload_batch(file_storage.filename)
+        inserted, skipped = _upsert_businesses(rows, batch_id)
+        _finish_upload_batch(batch_id, inserted)
         print(f">>> 5. DATABASE INSERT SUCCESS! {inserted} rows saved.")
 
         stats = build_stats(cleaned_df)

@@ -73,7 +73,12 @@ def current_period():
     return now.year, f"Q{(now.month - 1) // 3 + 1}"
 
 
-def run_predictions():
+FALLBACK_RATIO = 1.05
+
+
+def run_predictions(dry_run=False):
+    """Score every business with the trained model and save the results.
+    With dry_run=True nothing is written; the computed rows are returned."""
     print(">>> [ML] Step 1: Connecting to database...")
     engine = get_database_engine()
 
@@ -137,7 +142,12 @@ def run_predictions():
         avg_tax = float(group["official_tax_due"].mean())
         avg_paid = float(group["tax_paid"].mean())
 
-        forecasted_revenue = avg_tax * 1.05
+        # Forecast = the model's predicted collections for this business's
+        # cohort (year, quarter, barangay, size), shared out in proportion to
+        # each business's assessment. Without a trained model, fall back to
+        # tax due + 5%.
+        ratio = cohort_ratios.get((int(year), str(quarter), str(barangay), str(size)), FALLBACK_RATIO)
+        forecasted_revenue = avg_tax * ratio
         actual_collected = avg_paid
         actual_tax_gap = max(0.0, forecasted_revenue - actual_collected)
 
@@ -163,7 +173,11 @@ def run_predictions():
             "performance_score": round(performance_score, 2),
         })
 
-    print(f">>> [ML] Step 3: Generated {len(predictions_data):,} prediction records.")
+    source = "trained model" if cohort_ratios else f"fallback (tax due x {FALLBACK_RATIO})"
+    print(f">>> [ML] Step 3: Generated {len(predictions_data):,} prediction records using the {source}.")
+
+    if dry_run:
+        return {"rows": predictions_data, "source": source}
 
     chunk_size = 1000
     periods = sorted({(p["year"], p["quarter"]) for p in predictions_data})
@@ -192,4 +206,4 @@ def run_predictions():
             )
 
     print(">>> [ML] Step 4: Prediction pipeline finished successfully!")
-    return {"message": f"Successfully generated and saved {len(predictions_data):,} predictions."}
+    return {"message": f"Successfully generated and saved {len(predictions_data):,} predictions using the {source}."}
