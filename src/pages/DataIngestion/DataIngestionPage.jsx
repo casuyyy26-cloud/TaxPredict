@@ -305,7 +305,8 @@ export default function DataIngestionPage({ onVisualize }) {
   };
 
   const process = async () => {
-    if (!file && allDbRows.length > 0) {
+    // On the Data & Stats step the filters only narrow the saved records.
+    if ((!file || step === 2) && allDbRows.length > 0) {
       applyFiltersToExistingDb();
       setStep(2);
       return;
@@ -348,6 +349,18 @@ export default function DataIngestionPage({ onVisualize }) {
       setApplied(filters);
       setMessage(d.message || "");
       toast.success(d.message || "Records saved.", { duration: 8000 });
+      // The file is saved now: clear it, so "Apply filters" filters the saved
+      // records instead of uploading the file (and replacing everything) again.
+      setFile(null);
+      setReplaceAll(false);
+      setFileNotes([]);
+      if (inputRef.current) inputRef.current.value = "";
+      getJson("all:/api/businesses")
+        .then((all) => {
+          setRows(all.total || 0);
+          setAllDbRows(all.rows || []);
+        })
+        .catch(() => {});
       setStep(2);
     });
   };
