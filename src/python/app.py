@@ -2,7 +2,9 @@ import sys
 import os
 import ssl
 import json
-import pandas as pd
+import math
+import time
+from contextlib import contextmanager
 from dotenv import load_dotenv
 
 # Fix for ModuleNotFoundError: Add the root 'taxpredict' folder to Python's path
@@ -22,12 +24,12 @@ from flask import Flask, request, jsonify, g
 from flask_cors import CORS
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from sqlalchemy import create_engine, text
-from sqlalchemy.pool import NullPool
+from sqlalchemy import event, exc as sa_exc
 from sqlalchemy.engine import URL, make_url
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from src.model.predict import run_predictions
-from src.utils.clean_dataset import clean_dataset, validate_dataset, build_stats, read_uploaded_file
+# pandas, numpy and the model code load on first use (uploads, statistics,
+# predictions), so the API starts faster and plain requests never wait for them.
 
 
 app = Flask(__name__)
@@ -97,11 +99,36 @@ def _read_token():
     return data, None
 
 
+# Account checks are remembered for a few seconds, so a page that makes
+# several requests at once checks the account once. Changes made on this
+# instance clear it immediately; other instances pick them up within
+# SESSION_CHECK_SECONDS.
+SESSION_CHECK_SECONDS = 20
+_session_checks = {}
+
+
+def forget_session_checks():
+    _session_checks.clear()
+
+
 def _load_session_account(auth):
+    key = (auth.get("uid"), auth.get("role"), auth.get("pwv"))
+    hit = _session_checks.get(key)
+    if hit and hit[0] > time.monotonic():
+        return hit[1], None
+    current, err = _check_session_account(auth)
+    if current is not None:
+        if len(_session_checks) > 500:
+            _session_checks.clear()
+        _session_checks[key] = (time.monotonic() + SESSION_CHECK_SECONDS, current)
+    return current, err
+
+
+def _check_session_account(auth):
     """Return ({"pages": [...]}, None) if the token's account still exists with
     the same role and password, else (None, message)."""
     ended = "Your session has ended because your account changed. Please sign in again."
-    with get_engine().begin() as conn:
+    with read_conn() as conn:
         pk = _get_users_schema(conn)["pk"]
         user = conn.execute(
             text(f"SELECT role, password_hash FROM users WHERE {pk} = :uid"),
@@ -203,6 +230,42 @@ def build_database_url():
     )
 
 
+# Connections are kept open and reused while this server instance is warm:
+# opening one to the Supabase pooler costs about 0.75 s, reusing one costs
+# nothing. Kept small because every warm Vercel instance holds its own.
+POOL_OPTIONS = {"pool_size": 2, "max_overflow": 4, "pool_recycle": 280, "pool_timeout": 15}
+IDLE_CHECK_SECONDS = 30
+
+
+def _watch_idle_connections(eng):
+    """Before reusing a connection that sat idle (e.g. while Vercel froze this
+    instance), check it still works; a dead one is replaced transparently.
+    Recently used connections skip the check, so most requests pay nothing."""
+    @event.listens_for(eng, "checkin")
+    def _mark_used(dbapi_conn, record):
+        record.info["last_used"] = time.monotonic()
+
+    @event.listens_for(eng, "checkout")
+    def _check_idle(dbapi_conn, record, proxy):
+        if time.monotonic() - record.info.get("last_used", 0) < IDLE_CHECK_SECONDS:
+            return
+        try:
+            cur = dbapi_conn.cursor()
+            cur.execute("SELECT 1")
+            cur.close()
+            dbapi_conn.rollback()
+        except Exception:
+            raise sa_exc.DisconnectionError()
+
+
+@contextmanager
+def read_conn():
+    """A connection without BEGIN/COMMIT, for reads and single-statement
+    writes: each one saves two round trips to the database."""
+    with get_engine().connect() as conn:
+        yield conn.execution_options(isolation_level="AUTOCOMMIT")
+
+
 def get_engine():
     global _engine
     if _engine is not None:
@@ -215,12 +278,13 @@ def get_engine():
         eng = create_engine(
             db_url,
             echo=os.environ.get("SQL_ECHO") == "1",
-            poolclass=NullPool,
             connect_args={
                 "sslmode": "prefer" if is_local else "require",
                 "connect_timeout": 10,
             },
+            **POOL_OPTIONS,
         )
+        _watch_idle_connections(eng)
         _engine = eng
         print(f"Database (psycopg2): {db_url.host}:{db_url.port}/{db_url.database} as {db_url.username}")
         return _engine
@@ -237,9 +301,10 @@ def get_engine():
         _engine = create_engine(
             pg8000_url,
             echo=os.environ.get("SQL_ECHO") == "1",
-            poolclass=NullPool,
             connect_args=connect_args,
+            **POOL_OPTIONS,
         )
+        _watch_idle_connections(_engine)
         print(f"Database (pg8000): {pg8000_url.host}:{pg8000_url.port}/{pg8000_url.database} as {pg8000_url.username}")
         return _engine
 
@@ -265,9 +330,24 @@ def normalize_role(role_str):
     return "viewer"
 
 
+def _is_missing(val):
+    """None, NaN, or (when pandas is already loaded) pandas' missing markers."""
+    if val is None:
+        return True
+    if isinstance(val, float):
+        return math.isnan(val)
+    pd = sys.modules.get("pandas")
+    if pd is not None:
+        try:
+            return bool(pd.isna(val))
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
 def normalize_business_status_value(val):
     """Maps legacy FULL/PARTIAL/DELINQUENT and raw Status strings to RENEW or NEW."""
-    if val is None or pd.isna(val):
+    if _is_missing(val):
         return "RENEW"
     s = str(val).strip().upper()
     if "RENEW" in s or s in ("FULL", "PARTIAL"):
@@ -315,6 +395,7 @@ def _get_user_permissions(conn, user_id, role):
 
 
 def _set_user_permissions(conn, user_id, page_names):
+    forget_session_checks()
     clean_pages = sorted(set(str(p).strip() for p in (page_names or []) if str(p).strip()))
     try:
         conn.execute(text("DELETE FROM user_permissions WHERE user_id = :uid"), {"uid": user_id})
@@ -411,7 +492,7 @@ def health():
 
 
 def _paginated_query(base_select, page, limit, count_sql, params=None):
-    with get_engine().begin() as conn:
+    with read_conn() as conn:
         if limit is not None:
             offset = (page - 1) * limit
             result = conn.execute(
@@ -421,7 +502,11 @@ def _paginated_query(base_select, page, limit, count_sql, params=None):
         else:
             result = conn.execute(text(base_select), params or {})
         rows = [dict(row) for row in result.mappings()]
-        total = conn.execute(text(count_sql), params or {}).scalar()
+        # The total is only unknown when this page came back full.
+        if limit is None or (page == 1 and len(rows) < limit):
+            total = len(rows)
+        else:
+            total = conn.execute(text(count_sql), params or {}).scalar()
     return rows, total
 
 
@@ -541,7 +626,7 @@ def log_activity(action, details="", user_id=None, actor=None, role=None):
         auth = getattr(g, "auth", None) or {}
         user_id = user_id if user_id is not None else auth.get("uid")
         role = role or auth.get("role")
-        with get_engine().begin() as conn:
+        with read_conn() as conn:
             _ensure_activity_log_table(conn)
             actor = actor or _actor_name(conn, user_id) or "Unknown"
             conn.execute(
@@ -587,7 +672,7 @@ def get_activity():
 def get_data_status():
     """When predictions were last generated and data last uploaded."""
     try:
-        with get_engine().begin() as conn:
+        with read_conn() as conn:
             _ensure_activity_log_table(conn)
             rows = conn.execute(text("""
                 SELECT action, MAX(occurred_at) AS last_at FROM activity_log
@@ -987,6 +1072,7 @@ def update_user(user_id):
             valid_cols = [c for c in update_data.keys() if c in cols]
             set_clause = ", ".join(f"{c} = :{c}" for c in valid_cols)
 
+            forget_session_checks()
             conn.execute(
                 text(f"UPDATE users SET {set_clause} WHERE {pk} = :uid"),
                 {**{c: update_data[c] for c in valid_cols}, "uid": user_id},
@@ -1061,6 +1147,7 @@ def change_own_password():
                 return jsonify({"status": "error", "message": "Your current password is incorrect."}), 400
 
             new_hash = generate_password_hash(new_password)
+            forget_session_checks()
             conn.execute(
                 text(f"UPDATE users SET password_hash = :ph WHERE {pk} = :uid"),
                 {"ph": new_hash, "uid": user_id},
@@ -1092,6 +1179,7 @@ def delete_user(user_id):
             except Exception:
                 pass
             removed_name = _actor_name(conn, user_id)
+            forget_session_checks()
             res = conn.execute(text(f"DELETE FROM users WHERE {pk} = :uid"), {"uid": user_id})
             if res.rowcount == 0:
                 return jsonify({"status": "error", "message": "User not found."}), 404
@@ -1154,6 +1242,8 @@ def get_businesses_stats_summary():
         if not rows:
             return jsonify({"status": "success", "stats": {}, "total": 0}), 200
 
+        import pandas as pd
+        from src.utils.clean_dataset import build_stats
         df = pd.DataFrame(rows)
         df["compliance_status"] = df["compliance_status"].apply(normalize_business_status_value)
 
@@ -1328,7 +1418,7 @@ def _finish_upload_batch(batch_id, saved):
 @require_role("personnel", page="ingestion")
 def list_uploads():
     try:
-        with get_engine().begin() as conn:
+        with read_conn() as conn:
             _ensure_upload_tables(conn)
             rows = conn.execute(text("""
                 SELECT id, uploaded_at, actor, filename, rows_saved, rows_new, rows_updated, undone_at, undone_by
@@ -1388,7 +1478,7 @@ def undo_upload(batch_id):
                 text("UPDATE upload_batches SET undone_at = NOW(), undone_by = :a WHERE id = :b"),
                 {"a": actor, "b": batch_id},
             )
-        log_activity("Undid upload", f"Upload #{batch_id}: {removed:,} records removed, {restored:,} restored")
+        log_activity("Undid upload", f"Upload #{batch_id}: {removed:,} records removed, {restored:,} restored", actor=actor)
         return jsonify({
             "status": "success",
             "message": f"Upload undone: {removed:,} records removed and {restored:,} restored. "
@@ -1428,7 +1518,7 @@ def _ensure_inspections_table(conn):
 @require_role("personnel", page="inspections")
 def list_inspections():
     try:
-        with get_engine().begin() as conn:
+        with read_conn() as conn:
             _ensure_inspections_table(conn)
             rows = conn.execute(text(
                 "SELECT business_id, year, quarter, status, notes, updated_by, updated_at FROM inspections"
@@ -1470,7 +1560,7 @@ def save_inspection():
             """), {"bid": business_id, "year": year, "quarter": quarter, "status": status,
                    "notes": notes, "actor": actor}).mappings().first()
         log_activity("Updated inspection", f"{business_id} ({quarter} {year}): {status.replace('_', ' ').lower()}"
-                     + (f" — {notes[:80]}" if notes else ""))
+                     + (f" — {notes[:80]}" if notes else ""), actor=actor)
         return jsonify({"status": "success", "inspection": {
             **dict(row), "updated_at": row["updated_at"].isoformat()}}), 200
     except Exception as e:
@@ -1504,7 +1594,7 @@ def _ensure_targets_table(conn):
 @require_role("viewer")
 def list_targets():
     try:
-        with get_engine().begin() as conn:
+        with read_conn() as conn:
             _ensure_targets_table(conn)
             rows = conn.execute(text(
                 "SELECT year, scope, amount, updated_by, updated_at FROM collection_targets ORDER BY year DESC, scope"
@@ -1558,7 +1648,7 @@ def save_targets():
         city = targets.get("CITY")
         log_activity("Set collection targets", f"{year}: city target "
                      + (f"₱{float(city):,.0f}" if city not in (None, "", 0) else "removed")
-                     + f", {max(0, saved - (1 if city else 0))} barangay target(s)")
+                     + f", {max(0, saved - (1 if city else 0))} barangay target(s)", actor=actor)
         return jsonify({"status": "success", "message": f"Targets for {year} saved."}), 200
     except Exception as e:
         return _error(e)
@@ -1620,6 +1710,7 @@ def preview_businesses_file():
         if not file_storage.filename:
             return jsonify({"message": "No file selected."}), 400
 
+        from src.utils.clean_dataset import clean_dataset, validate_dataset, build_stats, read_uploaded_file
         raw_df = read_uploaded_file(file_storage)
         cleaned_df = clean_dataset(raw_df)
 
@@ -1660,6 +1751,7 @@ def upload_businesses_file():
             "compliance_status": norm_status_filter,
         }
 
+        from src.utils.clean_dataset import clean_dataset, validate_dataset, build_stats, read_uploaded_file
         raw_df = read_uploaded_file(file_storage)
         cleaned_df = clean_dataset(raw_df)
         cleaned_df["compliance_status"] = cleaned_df["compliance_status"].apply(normalize_business_status_value)
@@ -1683,7 +1775,7 @@ def upload_businesses_file():
         rows = cleaned_df.to_dict(orient="records")
         for row in rows:
             for k, v in row.items():
-                if pd.isna(v):
+                if _is_missing(v):
                     row[k] = None
 
             row["year"] = int(row["year"]) if row.get("year") else None
@@ -1760,6 +1852,7 @@ def generate_predictions():
         train_and_save_model()
 
         print(">>> [2/3] Executing pipeline and processing forecasts...")
+        from src.model.predict import run_predictions
         result = run_predictions()
         print(">>> [3/3] SUCCESS: Predictions computed and saved to database.")
         log_activity("Generated predictions", result.get("message", ""))
@@ -1781,7 +1874,15 @@ def get_predictions():
         quarter = request.args.get("quarter")
         business_size = request.args.get("business_size")
 
-        base_select = "SELECT * FROM predictions WHERE 1=1"
+        # Only the columns the pages use, with amounts as plain numbers.
+        base_select = """
+            SELECT business_id, barangay, business_size, business_category, year, quarter,
+                   CAST(forecasted_revenue AS DOUBLE PRECISION) AS forecasted_revenue,
+                   CAST(actual_collected AS DOUBLE PRECISION) AS actual_collected,
+                   CAST(actual_tax_gap AS DOUBLE PRECISION) AS actual_tax_gap,
+                   CAST(tax_gap_percentage AS DOUBLE PRECISION) AS tax_gap_percentage,
+                   CAST(performance_score AS DOUBLE PRECISION) AS performance_score
+            FROM predictions WHERE 1=1"""
         count_sql = "SELECT COUNT(*) FROM predictions WHERE 1=1"
         params = {}
 
@@ -1804,10 +1905,7 @@ def get_predictions():
 
         rows, total = _paginated_query(base_select, page, limit, count_sql, params)
 
-        return jsonify({
-            "rows": rows, "predictions": rows,
-            "page": page, "limit": limit, "total": total,
-        }), 200
+        return jsonify({"rows": rows, "page": page, "limit": limit, "total": total}), 200
     except Exception as e:
         return _error(e)
 
