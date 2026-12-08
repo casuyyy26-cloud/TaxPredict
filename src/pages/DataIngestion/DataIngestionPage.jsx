@@ -379,6 +379,7 @@ export default function DataIngestionPage({ onVisualize }) {
       </div>
 
       <div
+        className="di-steps"
         style={{
           display: "grid",
           gridTemplateColumns: "1fr 1fr auto",
@@ -455,6 +456,7 @@ export default function DataIngestionPage({ onVisualize }) {
         </div>
 
         <div
+          className="di-filter-grid"
           style={{
             display: "grid",
             gridTemplateColumns: "1fr 1fr",

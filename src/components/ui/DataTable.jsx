@@ -15,6 +15,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react";
 //
 // A column sorts by `sortValue(row)` if given, otherwise by row[key].
 // Set `sortable: false` to turn sorting off for a column.
+// Long lists show `pageSize` rows at first, with a "Show more" button.
 export default function DataTable({
   rows,
   columns,
@@ -27,9 +28,15 @@ export default function DataTable({
   emptyText = "No records to show.",
   footer,
   toolbar,
+  pageSize = 50,
 }) {
   const [sort, setSort] = useState(defaultSort || null);
   const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(pageSize);
+  const search = (value) => {
+    setQuery(value);
+    setLimit(pageSize);
+  };
 
   const shown = useMemo(() => {
     let list = rows || [];
@@ -75,7 +82,7 @@ export default function DataTable({
               <input
                 type="search"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => search(e.target.value)}
                 placeholder={searchPlaceholder}
                 aria-label={searchPlaceholder}
               />
@@ -130,7 +137,7 @@ export default function DataTable({
                 </td>
               </tr>
             ) : (
-              shown.map((r, i) => (
+              shown.slice(0, limit).map((r, i) => (
                 <tr
                   key={keyOf(r, i)}
                   className={onRowClick ? "tp-row-link" : undefined}
@@ -157,6 +164,19 @@ export default function DataTable({
           {footer}
         </table>
       </div>
+      {shown.length > limit && (
+        <div className="tp-table-more">
+          <span>
+            Showing {limit} of {shown.length}
+          </span>
+          <button type="button" className="btn-sm" onClick={() => setLimit((l) => l + pageSize)}>
+            Show {Math.min(pageSize, shown.length - limit)} more
+          </button>
+          <button type="button" className="btn-sm" onClick={() => setLimit(shown.length)}>
+            Show all
+          </button>
+        </div>
+      )}
     </div>
   );
 }

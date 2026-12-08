@@ -1303,7 +1303,7 @@ export default function CabuyaoheatmapPage() {
 
         {/* SPLIT BODY: LEFT MAP | RIGHT BARANGAY BREAKDOWN TABLE */}
         <div
-          className="stack-on-narrow"
+          className="stack-on-narrow heatmap-split"
           style={{
             display: "grid",
             gridTemplateColumns: "minmax(420px, 50%) 1fr",
@@ -1312,6 +1312,7 @@ export default function CabuyaoheatmapPage() {
         >
           {/* LEFT: MAPLIBRE GL 2D/3D MAP */}
           <div
+            className="heatmap-panel"
             style={{
               borderRight: `1px solid ${panelBorder}`,
               position: "relative",
@@ -1322,10 +1323,12 @@ export default function CabuyaoheatmapPage() {
           >
             {/* FLOATING 3D / 2D & EXTRUSION CONTROLS */}
             <div
+              className="heatmap-toolbar"
               style={{
                 position: "absolute",
                 top: 12,
                 left: 12,
+                maxWidth: "calc(100% - 64px)",
                 zIndex: 10,
                 display: "flex",
                 flexWrap: "wrap",
@@ -1434,6 +1437,7 @@ export default function CabuyaoheatmapPage() {
 
             <div
               ref={mapContainerRef}
+              className="heatmap-canvas"
               style={{
                 width: "100%",
                 height: "100%",
@@ -1449,6 +1453,7 @@ export default function CabuyaoheatmapPage() {
                 padding: "14px 18px",
                 borderBottom: `1px solid ${panelBorder}`,
                 display: "flex",
+                flexWrap: "wrap",
                 justifyContent: "space-between",
                 alignItems: "center",
                 gap: 12,
@@ -1469,6 +1474,7 @@ export default function CabuyaoheatmapPage() {
                 onChange={(e) => setStatusFilter(e.target.value)}
                 style={{
                   width: 195,
+                  maxWidth: "100%",
                   padding: "7px 12px",
                   fontSize: 12.5,
                   fontWeight: 600,

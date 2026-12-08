@@ -406,3 +406,51 @@ html[data-theme="dark"] .tp-collapsible:hover { border-color: #5865f2; box-shado
 /* ---------- Links (readable in both themes) ---------- */
 .main-area a:not(.nav-item):not(.tp-alert-item):not([class*="btn"]) { color: var(--tp-accent-text); text-decoration: none; font-weight: 600; }
 .main-area a:not(.nav-item):not(.tp-alert-item):not([class*="btn"]):hover { text-decoration: underline; }
+
+/* ---------- "Show more" under long tables ---------- */
+.tp-table-more { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; padding: 12px 0 2px; font-size: 12px; color: var(--tp-muted); }
+
+/* ==========================================================================
+   PHONES (640px and below)
+============================================================================ */
+@media (max-width: 640px) {
+  /* Top bar: theme button shows only its icon, so page titles fit */
+  .theme-toggle { padding: 7px 9px !important; }
+  .theme-toggle-label { display: none; }
+  .topbar-title { font-size: 14px; }
+
+  /* Collapsible cards: chevron only, more room for the title */
+  .tp-collapsible-head { padding: 14px 16px; align-items: flex-start; }
+  .tp-collapsible-title { font-size: 14px; }
+  .tp-collapsible-sub { font-size: 12px; }
+  .tp-collapsible-toggle { font-size: 0; gap: 0; padding-top: 2px; }
+  .tp-collapsible-body { padding: 12px 12px 16px; }
+
+  /* Tables: tighter cells; headers on one line; wide tables scroll sideways */
+  th { padding: 9px 10px; white-space: nowrap; }
+  td { padding: 9px 10px; font-size: 12.5px; }
+  .tp-table-toolbar .tp-search { flex: 1 1 100%; }
+  .tp-table-toolbar select { flex: 1 1 auto; }
+
+  /* Reports: each document becomes a block with a full-width button */
+  .tp-doc-table thead { display: none; }
+  .tp-doc-table tr { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 10px; padding: 14px 2px; border-bottom: 1px solid var(--tp-border-subtle); }
+  .tp-doc-table td { display: block; padding: 0; border: none; }
+  .tp-doc-table .tp-doc-covers { display: none; }
+  .tp-doc-table .tp-doc-desc { grid-column: 1 / -1; max-width: none !important; font-size: 12.5px; }
+  .tp-doc-table .tp-doc-action { grid-column: 1 / -1; text-align: left !important; }
+  .tp-doc-table .tp-doc-action button { width: 100%; justify-content: center; }
+
+  /* Data Ingestion: steps side by side, Visualization below; filters stacked */
+  .di-steps { grid-template-columns: 1fr 1fr !important; gap: 8px !important; }
+  .di-steps > div { padding: 10px 12px !important; text-align: center; }
+  .di-steps > button { grid-column: 1 / -1; justify-content: center; }
+  .di-filter-grid { grid-template-columns: 1fr !important; gap: 4px !important; }
+
+  /* Heatmap: a map that fits the screen */
+  .heatmap-canvas, .heatmap-panel, .heatmap-split { min-height: 440px !important; }
+  .heatmap-panel { border-right: none !important; }
+
+  /* Target progress */
+  .tp-target { padding: 12px 14px; gap: 10px; }
+}

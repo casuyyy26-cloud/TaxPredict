@@ -342,7 +342,7 @@ tr:last-child td{border-bottom:none}
 
 /* Two-column page layouts stack when there is not enough room */
 @media (max-width: 1100px) {
-  .stack-on-narrow { grid-template-columns: 1fr !important; }
+  .stack-on-narrow { grid-template-columns: minmax(0, 1fr) !important; }
 }
 
 /* Slide-out sidebar */

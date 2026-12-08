@@ -134,7 +134,7 @@ export default function AboutUsPage() {
       <div style={{ fontSize: 14.5, fontWeight: 700, color: headingColor, marginBottom: 12 }}>
         System Architecture &amp; Core Modules
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 24 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16, marginBottom: 24 }}>
         {MODULES.map((m) => {
           const Icon = m.icon;
           return (
@@ -202,7 +202,7 @@ export default function AboutUsPage() {
         <div style={{ fontSize: 14.5, fontWeight: 700, color: headingColor, marginBottom: 18 }}>
           Project Governance &amp; BPLO Contact
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 24 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 24 }}>
           <ContactBlock icon={Users} title="Research & Engineering Team" isDark={isDark}>
             <div style={{ color: bodyColor }}>Zen D. Velasquez</div>
             <div style={{ color: bodyColor }}>John Casey S. Sumaoang</div>
