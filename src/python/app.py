@@ -312,10 +312,19 @@ def get_engine():
 # ------------------------------------------------------------------
 # ROLE & PERMISSION DEFAULTS (HEAD OF OFFICE, PERSONNEL, VIEWER)
 # ------------------------------------------------------------------
+# Modules that are built but switched off stay hidden: their pages are not
+# granted and their endpoints answer 404. Set FEATURE_FIELD_INSPECTIONS=1 to
+# turn field inspections back on (and fieldInspections in src/config/features.js).
+FEATURE_FIELD_INSPECTIONS = os.environ.get("FEATURE_FIELD_INSPECTIONS") == "1"
+DISABLED_PAGES = set() if FEATURE_FIELD_INSPECTIONS else {"inspections"}
+
 DEFAULT_ROLE_PERMISSIONS = {
     "head_of_office": ["analytics", "districts", "ingestion", "heatmap", "reports", "inspections", "lookup", "personnel", "activity", "accounts", "about"],
     "personnel": ["analytics", "districts", "ingestion", "heatmap", "reports", "inspections", "lookup", "about"],
     "viewer": ["analytics", "heatmap", "about"],
+}
+DEFAULT_ROLE_PERMISSIONS = {
+    role: [p for p in pages if p not in DISABLED_PAGES] for role, pages in DEFAULT_ROLE_PERMISSIONS.items()
 }
 
 
@@ -388,7 +397,7 @@ def _get_user_permissions(conn, user_id, role):
             {"uid": user_id},
         ).scalars().all()
         if rows:
-            return list(rows)
+            return [p for p in rows if p not in DISABLED_PAGES]
     except Exception:
         pass
     return DEFAULT_ROLE_PERMISSIONS.get(normalize_role(role), DEFAULT_ROLE_PERMISSIONS["viewer"])
@@ -396,7 +405,7 @@ def _get_user_permissions(conn, user_id, role):
 
 def _set_user_permissions(conn, user_id, page_names):
     forget_session_checks()
-    clean_pages = sorted(set(str(p).strip() for p in (page_names or []) if str(p).strip()))
+    clean_pages = sorted(set(str(p).strip() for p in (page_names or []) if str(p).strip()) - DISABLED_PAGES)
     try:
         conn.execute(text("DELETE FROM user_permissions WHERE user_id = :uid"), {"uid": user_id})
         for page in clean_pages:
@@ -1517,6 +1526,8 @@ def _ensure_inspections_table(conn):
 @app.route("/api/inspections", methods=["GET"])
 @require_role("personnel", page="inspections")
 def list_inspections():
+    if not FEATURE_FIELD_INSPECTIONS:
+        return jsonify({"status": "error", "message": "Not found."}), 404
     try:
         with read_conn() as conn:
             _ensure_inspections_table(conn)
@@ -1533,6 +1544,8 @@ def list_inspections():
 @app.route("/api/inspections", methods=["PUT"])
 @require_role("personnel", page="inspections")
 def save_inspection():
+    if not FEATURE_FIELD_INSPECTIONS:
+        return jsonify({"status": "error", "message": "Not found."}), 404
     try:
         data = request.get_json(silent=True) or {}
         business_id = str(data.get("business_id") or "").strip()

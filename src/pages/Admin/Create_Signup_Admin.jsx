@@ -1,6 +1,11 @@
 import { useState, useEffect } from "react";
 import { UserPlus, Trash2, Shield, CheckSquare, KeyRound, Search } from "lucide-react";
 import { useApp, API_URL, PAGE_DEFINITIONS } from "../../context/AppContext";
+import { DISABLED_PAGES } from "../../config/features";
+
+const DEFAULT_PERSONNEL_PAGES = ["analytics", "districts", "heatmap", "reports", "inspections", "lookup", "about"].filter(
+  (p) => !DISABLED_PAGES.includes(p)
+);
 import { useFeedback, InlineAlert } from "../../components/ui/Feedback";
 import { SkeletonTable } from "../../components/ui/Skeleton";
 import "../../index.css";
@@ -18,7 +23,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
     email: "",
     password: "",
     confirmPassword: "",
-    pages: ["analytics", "districts", "heatmap", "reports", "inspections", "lookup", "about"],
+    pages: DEFAULT_PERSONNEL_PAGES,
   });
   const [users, setUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
@@ -111,7 +116,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
         email: "",
         password: "",
         confirmPassword: "",
-        pages: ["analytics", "districts", "heatmap", "reports", "inspections", "lookup", "about"],
+        pages: DEFAULT_PERSONNEL_PAGES,
       });
       await fetchUsers();
     } catch (err) {
@@ -438,7 +443,7 @@ export default function Create_Signup_Admin({ embedded = false }) {
                       @{u.username} {u.email ? `· ${u.email}` : ""}
                     </div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 8 }}>
-                      {(u.allowed_pages || []).map((pid) => (
+                      {(u.allowed_pages || []).filter((pid) => !DISABLED_PAGES.includes(pid)).map((pid) => (
                         <span
                           key={pid}
                           style={{

@@ -1,12 +1,13 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useFeedback } from '../components/ui/Feedback';
 import Modal from '../components/ui/Modal';
+import { DISABLED_PAGES } from '../config/features';
 
 export const API_URL =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.DEV ? 'http://localhost:5000' : '');
 
-export const PAGE_DEFINITIONS = [
+const ALL_PAGE_DEFINITIONS = [
   { id: 'analytics', label: 'Revenue Analytics & Forecast', viewerAllowed: true,  personnelAssignable: true },
   { id: 'districts', label: 'District Performance',         viewerAllowed: false, personnelAssignable: true },
   { id: 'ingestion', label: 'Data Ingestion & Prep',        viewerAllowed: false, personnelAssignable: true },
@@ -18,6 +19,9 @@ export const PAGE_DEFINITIONS = [
   { id: 'activity',  label: 'Activity Log',                 viewerAllowed: false, personnelAssignable: false },
   { id: 'about',     label: 'About Us',                     viewerAllowed: true,  personnelAssignable: true },
 ];
+
+// Switched-off modules (src/config/features.js) are left out entirely.
+export const PAGE_DEFINITIONS = ALL_PAGE_DEFINITIONS.filter((p) => !DISABLED_PAGES.includes(p.id));
 
 export const VIEWER_ALLOWED_PAGES = PAGE_DEFINITIONS
   .filter((p) => p.viewerAllowed)
@@ -207,7 +211,7 @@ export function AppProvider({ children }) {
         ? ALL_PAGE_IDS
         : Array.isArray(userPayload.allowed_pages) && userPayload.allowed_pages.length > 0
         ? userPayload.allowed_pages
-        : ['analytics', 'districts', 'heatmap', 'reports', 'inspections', 'lookup', 'about'];
+        : ['analytics', 'districts', 'heatmap', 'reports', 'inspections', 'lookup', 'about'].filter((p) => !DISABLED_PAGES.includes(p));
 
     const sessionUser = {
       id: userPayload.id ?? null,
@@ -271,6 +275,7 @@ export function AppProvider({ children }) {
 
   function canAccessPage(pageId) {
     if (!currentUser) return false;
+    if (DISABLED_PAGES.includes(pageId)) return false;
     if (role === 'head_of_office') return true;
     if (role === 'viewer') return VIEWER_ALLOWED_PAGES.includes(pageId);
     const allowed = Array.isArray(currentUser.allowedPages) ? currentUser.allowedPages : [];

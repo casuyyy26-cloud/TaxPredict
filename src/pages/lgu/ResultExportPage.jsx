@@ -7,6 +7,7 @@ import { usePredictions, yearsOf } from '../../data/api';
 import { usePeriod, matchesPeriod } from '../../hooks/usePeriod';
 import { formatPeso, formatPesoCompact } from '../../utils/format';
 import { downloadCsv, downloadExcel } from '../../utils/exportFile';
+import { FEATURES } from '../../config/features';
 
 // ------------------------------------------------------------------
 // helpers
@@ -344,7 +345,7 @@ export default function ResultExportPage() {
       tone: 'var(--tp-accent-text)',
       onExport: () => runExport('Districts Table', rows, districtsHtml(rows)),
     },
-    {
+    FEATURES.fieldInspections && {
       title: 'Field_Inspection_List.pdf',
       format: 'PDF',
       description: (
@@ -398,7 +399,7 @@ export default function ResultExportPage() {
         toast.success('CSV file downloaded.');
       },
     },
-  ];
+  ].filter(Boolean);
 
   return (
     <div className="card" style={{ padding: 24 }}>
@@ -435,7 +436,7 @@ export default function ResultExportPage() {
         <SkeletonTable rows={5} />
       ) : (
         <div style={{ overflowX: 'auto' }}>
-          <table>
+          <table className="tp-doc-table">
             <thead>
               <tr>
                 <th>Document</th>
@@ -459,9 +460,9 @@ export default function ResultExportPage() {
                     <td>
                       <span className={`badge ${doc.format === 'PDF' ? 'badge-blue' : 'badge-green'}`}>{doc.format}</span>
                     </td>
-                    <td style={{ color: 'var(--tp-muted)', whiteSpace: 'nowrap' }}>{filterLabel}</td>
-                    <td style={{ color: 'var(--tp-text-2)', maxWidth: 360 }}>{doc.description}</td>
-                    <td style={{ textAlign: 'right' }}>
+                    <td className="tp-doc-covers" style={{ color: 'var(--tp-muted)', whiteSpace: 'nowrap' }}>{filterLabel}</td>
+                    <td className="tp-doc-desc" style={{ color: 'var(--tp-text-2)', maxWidth: 360 }}>{doc.description}</td>
+                    <td className="tp-doc-action" style={{ textAlign: 'right' }}>
                       <button className="btn-primary" onClick={doc.onExport} disabled={!ready}>
                         <Download size={13} /> {doc.format === 'PDF' ? 'Print / Save PDF' : 'Download'}
                       </button>
