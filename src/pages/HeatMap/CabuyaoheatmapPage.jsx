@@ -116,9 +116,11 @@ function getStatus(gap) {
   return "high";
 }
 
+const MAP_NAME_FIXES = { Banaybanay: "Banay-Banay" };
+
 function getBarangayName(feature) {
   const properties = feature?.properties || {};
-  return (
+  const name = (
     properties.adm4_en ||
     properties.brgy_name ||
     properties.BRGY_NAME ||
@@ -127,6 +129,7 @@ function getBarangayName(feature) {
     properties.name ||
     "Unknown Barangay"
   );
+  return MAP_NAME_FIXES[name] || name;
 }
 
 // ---------- Barangay name labels ----------
@@ -404,9 +407,13 @@ export default function CabuyaoheatmapPage() {
     });
 
     Object.values(grouped).forEach((item) => {
-      if (item.performanceValues.length > 0) {
+      // Collected / tax due for the whole barangay, the same collection rate
+      // its profile shows (not an average of each business's score).
+      if (item.taxDue > 0) {
+        item.performance = (item.actualCollected / item.taxDue) * 100;
+      } else if (item.performanceValues.length > 0) {
         const total = item.performanceValues.reduce((s, v) => s + v, 0);
-        item.performance = Math.round(total / item.performanceValues.length);
+        item.performance = total / item.performanceValues.length;
       } else {
         item.performance = null;
       }
@@ -466,17 +473,10 @@ export default function CabuyaoheatmapPage() {
     const totalTaxGap = tracked.reduce((sum, item) => sum + item.actualGap, 0);
     const highTaxGap = tracked.filter((item) => item.status === "high").length;
 
-    const performanceValues = tracked
-      .map((item) => item.performance)
-      .filter((v) => v !== null && v !== undefined && !Number.isNaN(Number(v)));
-
-    const averagePerformance =
-      performanceValues.length > 0
-        ? Math.round(
-            performanceValues.reduce((s, v) => s + Number(v), 0) /
-              performanceValues.length
-          )
-        : 0;
+    // City-wide collection rate: total collected / total tax due.
+    const totalDue = tracked.reduce((sum, item) => sum + item.taxDue, 0);
+    const totalCollected = tracked.reduce((sum, item) => sum + item.actualCollected, 0);
+    const averagePerformance = totalDue > 0 ? (totalCollected / totalDue) * 100 : 0;
 
     const forecastedRevenue = tracked.reduce(
       (sum, item) => sum + item.forecastedRevenue,
@@ -584,7 +584,7 @@ export default function CabuyaoheatmapPage() {
     const accentText = dark ? statusColor.darkText : statusColor.text;
     const performance =
       data.performance !== null && data.performance !== undefined
-        ? `${Math.round(data.performance)}%`
+        ? `${Number(data.performance).toFixed(1)}%`
         : "N/A";
 
     return `<div style="min-width:235px;font-family:Inter,Arial,sans-serif;padding:3px;">
@@ -1157,7 +1157,7 @@ export default function CabuyaoheatmapPage() {
             label="Total Tax Gap"
             value={formatPesoCompact(summary.totalTaxGap)}
             valueTitle={formatPeso(summary.totalTaxGap)}
-            hint="Shortfall between ML-forecasted tax and actual collections"
+            hint="Tax due minus actual collections"
             detailsTitle="Tax Gap by Barangay"
             detailsSubtitle="Largest gap first"
             details={() => (
@@ -1190,9 +1190,9 @@ export default function CabuyaoheatmapPage() {
           />
           <StatCard
             tone="teal"
-            label="Average Performance"
-            value={`${summary.averagePerformance}%`}
-            hint="Average collection performance across tracked barangays"
+            label="Collection Rate"
+            value={`${summary.averagePerformance.toFixed(1)}%`}
+            hint="Collected ÷ tax due across tracked barangays"
             detailsTitle="Performance by Barangay"
             detailsSubtitle="Lowest performance first"
             modalSize="md"
@@ -1227,7 +1227,7 @@ export default function CabuyaoheatmapPage() {
             label="Actual Collected"
             value={formatPesoCompact(summary.actualCollected)}
             valueTitle={formatPeso(summary.actualCollected)}
-            hint="Verified business tax collected to date"
+            hint="Business tax collected in the records"
             detailsTitle="Actual Collections by Barangay"
             detailsSubtitle="Largest collections first"
             details={() => (
@@ -1532,6 +1532,13 @@ export default function CabuyaoheatmapPage() {
                   </tr>
                 </thead>
                 <tbody>
+                  {filteredBarangays.length === 0 && (
+                    <tr>
+                      <td colSpan={5} style={{ ...getTdStyle(isDark), textAlign: "center", color: "var(--tp-muted)", padding: "18px 12px" }}>
+                        No barangay has this status for the selected period.
+                      </td>
+                    </tr>
+                  )}
                   {filteredBarangays.map((item) => {
                     const statusColor = COLORS[item.status];
                     const isSelected = selectedKey === item.key;
@@ -1580,7 +1587,7 @@ export default function CabuyaoheatmapPage() {
                         >
                           {item.performance !== null &&
                           item.performance !== undefined
-                            ? `${Math.round(item.performance)}%`
+                            ? `${Number(item.performance).toFixed(1)}%`
                             : "N/A"}
                         </td>
                         <td
@@ -1662,7 +1669,7 @@ function BarangayTable({ rows, columns, totalGap = 0, totalCollected = 0, onOpen
       label: "Performance",
       num: true,
       sortValue: (b) => b.performance,
-      render: (b) => (b.performance !== null && b.performance !== undefined ? `${Math.round(b.performance)}%` : "—"),
+      render: (b) => (b.performance !== null && b.performance !== undefined ? `${Number(b.performance).toFixed(1)}%` : "—"),
     },
     forecast: { label: "Forecast", num: true, sortValue: (b) => b.forecastedRevenue, render: (b) => formatPeso(b.forecastedRevenue) },
     collected: { label: "Collected", num: true, sortValue: (b) => b.actualCollected, render: (b) => formatPeso(b.actualCollected) },

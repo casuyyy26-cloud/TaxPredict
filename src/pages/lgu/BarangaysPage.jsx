@@ -278,7 +278,7 @@ export default function DistrictsPage() {
           valueTitle={formatPesoExactFromMillions(totalMillions)}
           hint={`Actual tax collected across all barangays, ${periodLabel}`}
           detailsTitle="Business Tax by Barangay"
-          detailsSubtitle={`Actual collections against ML targets · ${periodLabel}`}
+          detailsSubtitle={`Actual collections against tax due · ${periodLabel}`}
           details={taxDetails}
         />
         <StatCard
@@ -295,7 +295,7 @@ export default function DistrictsPage() {
           tone="green"
           label="Average Compliance Rate"
           value={formatPercent(avgComp)}
-          hint="Mean performance score: actual collections vs. ML targets"
+          hint="Mean of barangay collection rates: collected ÷ tax due"
           detailsTitle="Compliance by Barangay"
           detailsSubtitle={`Lowest compliance first · ${periodLabel}`}
           details={complianceDetails}
