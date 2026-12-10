@@ -185,11 +185,39 @@ def assign_quarters(df):
     return d.drop(columns=["_due"])
 
 
+# ---------------------------------------------------------------------------
+# 4. Business IDs that are only row numbers
+# ---------------------------------------------------------------------------
+# Some exports number the records 1..N again every year, so "3773" in 2025 and
+# "3773" in 2026 are different businesses. Kept as they are, they would be
+# merged into one business across years. When every year's IDs are exactly
+# 1..N, each ID gets its year in front: 3773 in 2025 becomes "2025-03773".
+# Real IDs (anything else) are left unchanged.
+def ids_are_row_numbers(df):
+    if not {"business_id", "year"}.issubset(df.columns) or df.empty:
+        return False
+    for _, grp in df.groupby("year"):
+        ids = pd.to_numeric(grp["business_id"], errors="coerce")
+        if ids.isna().any() or sorted(ids.astype(int)) != list(range(1, len(grp) + 1)):
+            return False
+    return True
+
+
+def year_scoped_ids(df):
+    df = df.copy()
+    df["business_id"] = [f"{int(y)}-{int(float(i)):05d}" for i, y in zip(df["business_id"], df["year"])]
+    return df
+
+
 def prepare_dataset(df):
     """Standardize names and values; add quarters if the file is yearly.
     Returns (dataframe, notes) where notes describe what was done."""
     notes = []
     df = normalize_values(standardize_columns(df))
+    if ids_are_row_numbers(df):
+        df = year_scoped_ids(df)
+        notes.append("The business IDs are row numbers that restart every year, so each ID was given its "
+                     "year (for example 2025-00001) to keep different years' businesses apart.")
     if "quarter" not in df.columns or df["quarter"].isin(["NAN", "NONE", ""]).all():
         needed = set(GROUP_KEYS) | {"official_tax_due"}
         if needed.issubset(df.columns):
